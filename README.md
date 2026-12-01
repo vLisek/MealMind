@@ -39,7 +39,7 @@ Projekt łączy klasyczne funkcjonalności aplikacji internetowej z uczeniem mas
 
 | Obszar | Technologia |
 | --- | --- |
-| Backend | PHP, Laravel 13.x |
+| Backend | PHP 8.5, Laravel 13.x |
 | Frontend | React, TypeScript, Vite |
 | Baza danych | PostgreSQL |
 | Usługa obliczeniowa | Python, FastAPI |

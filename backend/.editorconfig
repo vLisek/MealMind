@@ -1,21 +1,6 @@
-root = true
+# Backend inherits the shared rules from the repository root .editorconfig.
+# This file defines only backend-specific exceptions.
 
-[*]
-charset = utf-8
-end_of_line = lf
-indent_size = 4
-indent_style = space
-insert_final_newline = true
-trim_trailing_whitespace = true
-
-[*.{js,jsx,ts,tsx,json,css,scss,html}]
-indent_size = 2
-
-[*.md]
-trim_trailing_whitespace = false
-
-[*.{yml,yaml}]
-indent_size = 2
-
-[compose.yaml]
+# Composer always writes these files with 4-space indentation.
+[composer.{json,lock}]
 indent_size = 4
