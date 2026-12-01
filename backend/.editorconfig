@@ -1,0 +1,6 @@
+# Backend inherits the shared rules from the repository root .editorconfig.
+# This file defines only backend-specific exceptions.
+
+# Composer always writes these files with 4-space indentation.
+[composer.{json,lock}]
+indent_size = 4
