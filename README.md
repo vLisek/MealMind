@@ -70,25 +70,25 @@ Poszczególne komponenty są uruchamiane we wspólnym środowisku Docker Compose
 
 ## Struktura repozytorium
 
-Poniższa struktura przedstawia docelową podstawową organizację repozytorium. Poszczególne komponenty będą inicjalizowane podczas realizacji odpowiednich zadań projektowych.
+Poniższa struktura przedstawia aktualną podstawową organizację repozytorium MealMind.
 
 ```
 MealMind/
-├── .github/           # GitHub Actions i konfiguracja repozytorium
-├── backend/           # Backendowe REST API w Laravel
-├── frontend/          # Aplikacja SPA w React
-├── python-service/    # Usługa obliczeniowa w Python
-├── docker/            # Dockerfile i konfiguracja kontenerów
+├── .github/               # GitHub Actions i konfiguracja repozytorium
+├── backend/               # Backendowe REST API w Laravel
+├── frontend/              # Aplikacja SPA w React
+├── python-service/        # Usługa obliczeniowa w Python
+├── docker/                # Dockerfile i konfiguracja kontenerów
 │   ├── backend/
 │   ├── frontend/
 │   ├── postgres/
 │   └── python-service/
-├── docs/              # Dokumentacja techniczna projektu
-├── .editorconfig      # Wspólne zasady formatowania plików
-├── .gitignore         # Reguły ignorowania plików przez Git
-├── .env.example       # Wzorzec wspólnej konfiguracji środowiska
-├── compose.yaml       # Konfiguracja Docker Compose
-└── README.md          # Główna dokumentacja projektu
+├── docs/                  # Dokumentacja techniczna projektu
+├── .editorconfig          # Wspólne zasady formatowania plików
+├── .gitignore             # Reguły ignorowania plików przez Git
+├── .env.example           # Wzorzec wspólnej konfiguracji środowiska
+├── docker-compose.yaml    # Konfiguracja Docker Compose
+└── README.md              # Główna dokumentacja projektu
 ```
 
 ## Uruchomienie projektu
