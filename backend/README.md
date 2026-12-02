@@ -55,7 +55,7 @@ Aplikacja jest dostępna pod adresem `http://127.0.0.1:8000`.
 
 ## Testy
 
-Testy korzystają z PostgreSQL i osobnej bazy `mealmind_test` (nazwa jest wymuszona w `tests/bootstrap.php`), więc kontener z bazą musi być uruchomiony. Testy uruchamiamy sekwencyjnie.
+Testy korzystają z PostgreSQL i osobnej bazy `mealmind_test` (nazwa jest wymuszona w `tests/bootstrap.php`), więc kontener z bazą musi być uruchomiony. Przy zbuforowanej konfiguracji (`config:cache`) testy przerwą się z komunikatem; wtedy uruchom `php artisan config:clear`. Testy uruchamiamy sekwencyjnie.
 
 ```bash
 php artisan test

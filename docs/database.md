@@ -37,11 +37,10 @@ Kontener PostgreSQL (przekazywane przez `docker run` lub Docker Compose):
 | --- | --- |
 | `POSTGRES_PASSWORD` | hasło superusera `postgres`; trafia wyłącznie do kontenera PostgreSQL, nie do backendu |
 | `DB_DATABASE` | nazwa bazy deweloperskiej tworzonej przez skrypt inicjalizacyjny |
-| `DB_TEST_DATABASE` | nazwa bazy testowej tworzonej przez skrypt inicjalizacyjny |
 | `DB_USERNAME` | nazwa użytkownika aplikacyjnego |
 | `DB_PASSWORD` | hasło użytkownika aplikacyjnego |
 
-Nazwa bazy testowej używanej przez backend jest wymuszona w `backend/tests/bootstrap.php` (`mealmind_test`). Jeżeli zmienisz `DB_TEST_DATABASE` w kontenerze, zmień ją także w tym pliku.
+Nazwa bazy testowej jest stała (`mealmind_test`) i zapisana w skrypcie inicjalizacyjnym oraz w `backend/tests/bootstrap.php`. Nie jest konfigurowalna zmienną środowiskową.
 
 Rzeczywiste pliki `.env` oraz hasła nie są commitowane.
 
@@ -49,7 +48,7 @@ Rzeczywiste pliki `.env` oraz hasła nie są commitowane.
 
 Plik `docker/postgres/init/01-create-role-and-databases.sh` tworzy użytkownika aplikacyjnego oraz obie bazy. Oficjalny obraz `postgres` wykonuje go tylko raz, przy pierwszym starcie z pustym katalogiem danych. Zmiana skryptu nie wpływa na już zainicjalizowany wolumen. Aby ponownie wykonać inicjalizację, trzeba usunąć wolumen (patrz sekcja o resecie środowiska).
 
-Skrypt odmawia startu, gdy nazwy baz są takie same albo gdy użytkownik aplikacyjny jest tym samym co superuser.
+Skrypt odmawia startu, gdy `DB_DATABASE` ma nazwę bazy testowej (`mealmind_test`) albo gdy użytkownik aplikacyjny jest tym samym co superuser.
 
 ## Tymczasowy kontener do czasu Issue #7
 
@@ -59,7 +58,6 @@ Uruchom z dowolnego katalogu, podając bezwzględną ścieżkę do katalogu `doc
 docker run -d --name mealmind-postgres-dev `
   -e POSTGRES_PASSWORD=change_me_superuser `
   -e DB_DATABASE=mealmind `
-  -e DB_TEST_DATABASE=mealmind_test `
   -e DB_USERNAME=mealmind `
   -e DB_PASSWORD=change_me `
   -p 127.0.0.1:5432:5432 `
@@ -108,7 +106,7 @@ Migracje startowe Laravela (`users`, `cache`, `jobs`) powinny mieć status `Ran`
 
 ## Testy
 
-Testy backendu korzystają z PostgreSQL i bazy `mealmind_test`. Plik startowy `backend/tests/bootstrap.php` wymusza sterownik `pgsql`, bazę `mealmind_test` i pusty `DB_URL` niezależnie od pliku `.env` oraz zmiennych środowiskowych (także tych ustawionych w kontenerze lub w CI), więc testy nie mogą przypadkowo użyć bazy deweloperskiej. Host, port, użytkownik i hasło pochodzą z konfiguracji środowiska. Kontener PostgreSQL musi być uruchomiony.
+Testy backendu korzystają z PostgreSQL i bazy `mealmind_test`. Plik startowy `backend/tests/bootstrap.php` wymusza sterownik `pgsql`, bazę `mealmind_test` i pusty `DB_URL` niezależnie od pliku `.env` oraz zmiennych środowiskowych (także tych ustawionych w kontenerze lub w CI), więc testy nie mogą przypadkowo użyć bazy deweloperskiej. Host, port, użytkownik i hasło pochodzą z konfiguracji środowiska. Jeżeli w `backend/bootstrap/cache/config.php` istnieje zbuforowana konfiguracja (`php artisan config:cache`), testy kończą się od razu komunikatem; wystarczy wykonać `php artisan config:clear`. Kontener PostgreSQL musi być uruchomiony.
 
 ```bash
 cd backend

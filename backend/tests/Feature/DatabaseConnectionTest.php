@@ -13,6 +13,10 @@ class DatabaseConnectionTest extends TestCase
 
         $this->assertSame('pgsql', $connection->getDriverName());
         $this->assertSame('mealmind_test', $connection->getDatabaseName());
+        $this->assertSame(
+            'mealmind_test',
+            DB::selectOne('SELECT current_database() AS name')->name
+        );
     }
 
     public function test_database_connection_is_available(): void
