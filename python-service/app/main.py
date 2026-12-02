@@ -3,7 +3,6 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -46,21 +45,30 @@ def create_app() -> FastAPI:
         return JSONResponse(
             status_code=exc.status_code,
             content={"error": "HTTP Error", "detail": exc.detail},
+            headers=exc.headers,
         )
 
     @application.exception_handler(RequestValidationError)
     async def validation_exception_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        sanitized_errors = [
+            {
+                "loc": list(error.get("loc", ())),
+                "type": error.get("type", "validation_error"),
+                "msg": error.get("msg", "Invalid input"),
+            }
+            for error in exc.errors()
+        ]
         logger.warning(
             "Validation error on %s %s: %s",
             request.method,
             request.url.path,
-            exc.errors(),
+            sanitized_errors,
         )
         return JSONResponse(
             status_code=422,
-            content={"error": "Validation Error", "detail": jsonable_encoder(exc.errors())},
+            content={"error": "Validation Error", "detail": sanitized_errors},
         )
 
     @application.exception_handler(Exception)
