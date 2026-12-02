@@ -4,14 +4,15 @@ Backend REST API aplikacji MealMind zbudowany w Laravel 13.x. Opis całego proje
 
 ## Stan komponentu
 
-Gotowy jest szkielet aplikacji Laravel, endpoint sprawdzający dostępność aplikacji (`GET /api/health`) oraz test tego endpointu.
+Gotowy jest szkielet aplikacji Laravel, endpoint sprawdzający dostępność aplikacji (`GET /api/health`) oraz połączenie z bazą PostgreSQL wraz z konfiguracją bazy testowej. Opis konfiguracji bazy danych znajduje się w [docs/database.md](../docs/database.md).
 
-Nie zostały jeszcze zaimplementowane: funkcjonalności biznesowe, uwierzytelnianie, modele domenowe oraz konfiguracja PostgreSQL. Do czasu realizacji konfiguracji bazy danych wykorzystywana jest domyślna baza SQLite ze szkieletu Laravela.
+Nie zostały jeszcze zaimplementowane: funkcjonalności biznesowe, uwierzytelnianie, modele domenowe oraz wspólne środowisko Docker Compose.
 
 ## Wymagania
 
 - PHP `~8.5.0` — wersja przyjęta jako docelowa dla projektu (oczekuje na potwierdzenie zespołu). Composer rozwiązuje zależności dla PHP 8.5.0 (`config.platform.php` w `composer.json`).
-- Rozszerzenia PHP: `ctype`, `dom`, `fileinfo`, `filter`, `hash`, `iconv`, `json`, `libxml`, `mbstring`, `openssl`, `pcre`, `phar`, `session`, `tokenizer`, `xml`, `xmlwriter` oraz `pdo_sqlite` (SQLite jest tymczasową bazą lokalną i testową).
+- Rozszerzenia PHP: `ctype`, `dom`, `fileinfo`, `filter`, `hash`, `iconv`, `json`, `libxml`, `mbstring`, `openssl`, `pcre`, `phar`, `session`, `tokenizer`, `xml`, `xmlwriter` oraz `pdo_pgsql` (obsługa PostgreSQL).
+- PostgreSQL 18, uruchomiony lokalnie w kontenerze (do czasu przygotowania Docker Compose opisano go w [docs/database.md](../docs/database.md)).
 - Composer 2.x.
 
 Node.js i npm nie są potrzebne do uruchomienia API ani testów.
@@ -36,10 +37,11 @@ W PowerShell zamiast `cp` użyj `Copy-Item .env.example .env`.
 
 Plik `.env` jest lokalny i nie może być commitowany. Plik `.env.example` zawiera wyłącznie przykładowe wartości.
 
-Domyślna konfiguracja korzysta z SQLite. Utwórz plik bazy danych i wykonaj migracje:
+Backend łączy się z PostgreSQL. Uruchom bazę zgodnie z instrukcją w [docs/database.md](../docs/database.md), ustaw w `.env` hasło `DB_PASSWORD` zgodne z hasłem użytkownika w kontenerze i sprawdź połączenie oraz wykonaj migracje:
 
 ```bash
-php -r "file_exists('database/database.sqlite') || touch('database/database.sqlite');"
+php artisan config:clear
+php artisan db:show
 php artisan migrate
 ```
 
@@ -52,6 +54,8 @@ php artisan serve
 Aplikacja jest dostępna pod adresem `http://127.0.0.1:8000`.
 
 ## Testy
+
+Testy korzystają z PostgreSQL i osobnej bazy `mealmind_test` (nazwa jest wymuszona w `tests/bootstrap.php`), więc kontener z bazą musi być uruchomiony. Przy zbuforowanej konfiguracji (`config:cache`) testy przerwą się z komunikatem; wtedy uruchom `php artisan config:clear`. Testy uruchamiamy sekwencyjnie.
 
 ```bash
 php artisan test
