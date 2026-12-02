@@ -40,9 +40,9 @@ Projekt łączy klasyczne funkcjonalności aplikacji internetowej z uczeniem mas
 | Obszar | Technologia |
 | --- | --- |
 | Backend | PHP 8.5, Laravel 13.x |
-| Frontend | React, TypeScript, Vite |
-| Baza danych | PostgreSQL |
-| Usługa obliczeniowa | Python, FastAPI |
+| Frontend | React, TypeScript, Vite, Node.js 26 LTS |
+| Baza danych | PostgreSQL 18 |
+| Usługa obliczeniowa | Python 3.13, FastAPI |
 | Komunikacja | REST API, HTTP, JSON |
 | Uczenie maszynowe | scikit-learn |
 | Optymalizacja matematyczna | MILP, HiGHS |
@@ -66,31 +66,168 @@ MealMind wykorzystuje architekturę monorepo, w której poszczególne komponenty
 - **Python Service** — wewnętrzna usługa odpowiedzialna za uczenie maszynowe, optymalizację matematyczną, OCR oraz przetwarzanie danych z wykorzystaniem lokalnego modelu językowego.
 - **Queue Worker** — mechanizm wykonywania czasochłonnych zadań asynchronicznych.
 
-Poszczególne komponenty będą uruchamiane we wspólnym środowisku zarządzanym przez Docker Compose.
+Poszczególne komponenty są uruchamiane we wspólnym środowisku Docker Compose.
 
 ## Struktura repozytorium
 
-Poniższa struktura przedstawia docelową podstawową organizację repozytorium. Poszczególne komponenty będą inicjalizowane podczas realizacji odpowiednich zadań projektowych.
+Poniższa struktura przedstawia aktualną podstawową organizację repozytorium MealMind.
 
 ```
 MealMind/
-├── .github/           # GitHub Actions i konfiguracja repozytorium
-├── backend/           # Backendowe REST API w Laravel
-├── frontend/          # Aplikacja SPA w React
-├── python-service/    # Usługa obliczeniowa w Python
-├── docs/              # Dokumentacja techniczna projektu
-├── .editorconfig      # Wspólne zasady formatowania plików
-├── .gitignore         # Reguły ignorowania plików przez Git
-├── .env.example       # Wzorzec wspólnej konfiguracji środowiska
-├── compose.yaml       # Konfiguracja Docker Compose
-└── README.md          # Główna dokumentacja projektu
+├── .github/               # GitHub Actions i konfiguracja repozytorium
+├── backend/               # Backendowe REST API w Laravel
+├── frontend/              # Aplikacja SPA w React
+├── python-service/        # Usługa obliczeniowa w Python
+├── docker/                # Dockerfile i konfiguracja kontenerów
+│   ├── backend/
+│   ├── frontend/
+│   ├── postgres/
+│   └── python-service/
+├── docs/                  # Dokumentacja techniczna projektu
+├── .editorconfig          # Wspólne zasady formatowania plików
+├── .gitattributes         # Normalizacja zakończeń linii
+├── .gitignore             # Reguły ignorowania plików przez Git
+├── .env.example           # Wzorzec wspólnej konfiguracji środowiska
+├── docker-compose.yaml    # Konfiguracja Docker Compose
+├── CONTRIBUTING.md        # Zasady współpracy zespołowej
+└── README.md              # Główna dokumentacja projektu
 ```
 
 ## Uruchomienie projektu
 
-Środowisko deweloperskie jest obecnie przygotowywane w ramach kamienia milowego M01 — Project Foundation.
+### Wymagania
 
-Wymagania systemowe, instrukcja konfiguracji, zmienne środowiskowe oraz polecenia uruchamiania aplikacji zostaną udokumentowane po zakończeniu konfiguracji środowiska.
+- Git.
+- Docker Desktop z Docker Compose lub Docker Engine z Docker Compose.
+- Uruchomiony silnik Docker.
+
+Lokalna instalacja PHP, Composer, Node.js, Python oraz PostgreSQL
+nie jest wymagana podczas korzystania ze środowiska Docker.
+
+### Pierwsze uruchomienie
+
+Wszystkie polecenia należy wykonywać w głównym katalogu repozytorium.
+
+1. Przygotuj lokalny plik konfiguracji środowiska.
+
+   Windows (PowerShell):
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+   Linux / macOS:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Nie nadpisuj istniejącego pliku `.env`. Dostosuj przykładowe
+   hasła przed pierwszą inicjalizacją bazy danych.
+
+2. Zbuduj obraz backendu i wygeneruj klucz aplikacji Laravel.
+
+   ```bash
+   docker compose build backend
+   docker compose run --rm --no-deps -T backend php artisan key:generate --show --no-ansi
+   ```
+
+   Wygenerowany klucz zapisz jako `APP_KEY` w głównym pliku `.env`.
+   Skopiuj całą wartość klucza, łącznie z prefiksem `base64:`
+   oraz końcowym znakiem `=`.
+
+   Nie udostępniaj wygenerowanego klucza ani nie umieszczaj go
+   w repozytorium. Nie generuj nowego klucza, jeśli został
+   już poprawnie skonfigurowany.
+
+3. Uruchom PostgreSQL i usługę Python.
+
+   ```bash
+   docker compose up -d --wait postgres python-service
+   ```
+
+4. Wykonaj migracje bazy danych.
+
+   ```bash
+   docker compose run --rm --no-deps backend php artisan migrate
+   ```
+
+5. Zbuduj i uruchom całe środowisko.
+
+   ```bash
+   docker compose up -d --build --wait
+   docker compose ps
+   ```
+
+### Dostęp do usług
+
+| Usługa | Adres |
+| --- | --- |
+| React Frontend | http://localhost:5173 |
+| Laravel Backend | http://localhost:8000 |
+| Laravel Health Check | http://localhost:8000/api/health |
+| PostgreSQL | 127.0.0.1:5432 |
+| Python Service | http://python-service:8000 — wewnątrz Docker |
+| Laravel Queue Worker | Usługa wewnętrzna |
+
+Port PostgreSQL na hoście można zmienić za pomocą
+zmiennej `POSTGRES_HOST_PORT`.
+
+### Codzienna praca
+
+```bash
+# Uruchomienie środowiska
+docker compose up -d
+
+# Status kontenerów
+docker compose ps
+
+# Podgląd logów
+docker compose logs -f
+
+# Wykonanie migracji
+docker compose exec backend php artisan migrate
+
+# Przebudowa i uruchomienie
+docker compose up -d --build
+
+# Zatrzymanie środowiska i usunięcie kontenerów
+docker compose down
+```
+
+### Automatyczne odświeżanie kodu
+
+Kod źródłowy jest udostępniany kontenerom za pomocą bind mounts.
+
+- React wykorzystuje Vite Hot Module Replacement.
+- Laravel korzysta z aktualnego kodu przy kolejnych żądaniach HTTP.
+- Python wykorzystuje mechanizm automatycznego przeładowywania Uvicorn.
+- Queue Worker korzysta z aktualnego kodu dzięki `queue:listen`.
+
+Zmiany w zamontowanych katalogach kodu nie wymagają przebudowy obrazów.
+
+Zmiana zależności, Dockerfile lub plików konfiguracyjnych spoza
+zamontowanych katalogów wymaga przebudowy odpowiedniego obrazu.
+
+Zależności aplikacji są instalowane wewnątrz obrazów Docker,
+nie w lokalnym systemie operacyjnym.
+
+### Trwałość danych
+
+Dane PostgreSQL są przechowywane w nazwanym wolumenie `postgres_data`.
+Zatrzymanie i ponowne utworzenie kontenerów nie powoduje utraty danych.
+
+Polecenie `docker compose down -v` usuwa również wolumen bazy danych.
+Nie należy go wykonywać, jeśli dane mają zostać zachowane.
+
+Szczegółowe informacje znajdują się w [dokumentacji bazy danych](docs/database.md).
+
+### Dokumentacja komponentów
+
+- [Laravel Backend](backend/README.md)
+- [React Frontend](frontend/README.md)
+- [Python Service](python-service/README.md)
+- [PostgreSQL](docs/database.md)
 
 ## Standardy pracy zespołowej
 
@@ -114,6 +251,15 @@ Rozwój aplikacji jest podzielony na kamienie milowe oraz tygodniowe sprinty.
 
 **W trakcie rozwoju — M01: Project Foundation**
 
-Aktualny etap obejmuje przygotowanie fundamentów aplikacji, konfigurację repozytorium, inicjalizację komponentów oraz utworzenie wspólnego środowiska deweloperskiego.
+Przygotowano strukturę repozytorium, standardy pracy zespołowej,
+podstawowe komponenty aplikacji oraz wspólne środowisko
+deweloperskie oparte na Docker Compose.
 
-Przedstawione funkcjonalności i architektura opisują docelowe założenia projektu, a nie aktualny stan implementacji.
+Kolejne etapy obejmują konfigurację ciągłej integracji (CI),
+implementację komunikacji między usługami oraz końcową
+weryfikację środowiska deweloperskiego przez wszystkich
+członków zespołu.
+
+Przedstawione funkcjonalności biznesowe oraz inteligentne
+mechanizmy aplikacji opisują docelowe założenia projektu
+i będą implementowane w ramach kolejnych kamieni milowych.

@@ -1,84 +1,131 @@
 # MealMind — Backend
 
-Backend REST API aplikacji MealMind zbudowany w Laravel 13.x. Opis całego projektu znajduje się w [README.md](../README.md) w katalogu głównym repozytorium, a zasady współpracy w [CONTRIBUTING.md](../CONTRIBUTING.md).
+Backend REST API aplikacji MealMind zbudowany w Laravel 13.x.
+
+Opis projektu znajduje się w głównym [README.md](../README.md),
+a zasady współpracy w [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Stan komponentu
 
-Gotowy jest szkielet aplikacji Laravel, endpoint sprawdzający dostępność aplikacji (`GET /api/health`) oraz połączenie z bazą PostgreSQL wraz z konfiguracją bazy testowej. Opis konfiguracji bazy danych znajduje się w [docs/database.md](../docs/database.md).
+Przygotowano szkielet aplikacji Laravel, endpoint kontrolny
+`GET /api/health`, połączenie z PostgreSQL, konfigurację bazy
+testowej oraz środowisko Docker Compose.
 
-Nie zostały jeszcze zaimplementowane: funkcjonalności biznesowe, uwierzytelnianie, modele domenowe oraz wspólne środowisko Docker Compose.
+Funkcjonalności biznesowe, uwierzytelnianie, modele domenowe
+i mechanizmy komunikacji aplikacyjnej z pozostałymi usługami
+będą implementowane w kolejnych zadaniach.
 
 ## Wymagania
 
-- PHP `~8.5.0` — wersja przyjęta jako docelowa dla projektu (oczekuje na potwierdzenie zespołu). Composer rozwiązuje zależności dla PHP 8.5.0 (`config.platform.php` w `composer.json`).
-- Rozszerzenia PHP: `ctype`, `dom`, `fileinfo`, `filter`, `hash`, `iconv`, `json`, `libxml`, `mbstring`, `openssl`, `pcre`, `phar`, `session`, `tokenizer`, `xml`, `xmlwriter` oraz `pdo_pgsql` (obsługa PostgreSQL).
-- PostgreSQL 18, uruchomiony lokalnie w kontenerze (do czasu przygotowania Docker Compose opisano go w [docs/database.md](../docs/database.md)).
+- PHP `~8.5.0`.
 - Composer 2.x.
+- PostgreSQL 18.
+- Rozszerzenia PHP wymagane przez Laravel i jego zależności,
+  w tym `pdo_pgsql`, `intl` oraz `pcntl` dla obsługi kolejki
+  w środowisku Linux.
 
-Node.js i npm nie są potrzebne do uruchomienia API ani testów.
+Wymagane środowisko uruchomieniowe jest przygotowywane
+automatycznie podczas budowania obrazu Docker.
 
-## Instalacja zależności
+Lokalna instalacja PHP, Composer, Node.js i npm nie jest
+wymagana do uruchomienia backendu w Dockerze.
 
-```bash
-cd backend
-composer install
-```
+## Uruchomienie w Dockerze
 
-## Przygotowanie lokalnego środowiska
+Pierwszą inicjalizację należy wykonać zgodnie z instrukcją
+w głównym [README.md](../README.md).
 
-Skopiuj plik przykładowej konfiguracji i wygeneruj klucz aplikacji:
-
-```bash
-cp .env.example .env
-php artisan key:generate
-```
-
-W PowerShell zamiast `cp` użyj `Copy-Item .env.example .env`.
-
-Plik `.env` jest lokalny i nie może być commitowany. Plik `.env.example` zawiera wyłącznie przykładowe wartości.
-
-Backend łączy się z PostgreSQL. Uruchom bazę zgodnie z instrukcją w [docs/database.md](../docs/database.md), ustaw w `.env` hasło `DB_PASSWORD` zgodne z hasłem użytkownika w kontenerze i sprawdź połączenie oraz wykonaj migracje:
+Standardowe uruchomienie środowiska:
 
 ```bash
-php artisan config:clear
-php artisan db:show
-php artisan migrate
+docker compose up -d
 ```
 
-## Uruchomienie aplikacji
+Backend jest dostępny pod adresem:
+
+http://localhost:8000
+
+Podgląd logów:
 
 ```bash
-php artisan serve
+docker compose logs -f backend
 ```
 
-Aplikacja jest dostępna pod adresem `http://127.0.0.1:8000`.
+## Konfiguracja środowiska
 
-## Testy
+Docker Compose korzysta z głównego pliku `.env` projektu.
 
-Testy korzystają z PostgreSQL i osobnej bazy `mealmind_test` (nazwa jest wymuszona w `tests/bootstrap.php`), więc kontener z bazą musi być uruchomiony. Przy zbuforowanej konfiguracji (`config:cache`) testy przerwą się z komunikatem; wtedy uruchom `php artisan config:clear`. Testy uruchamiamy sekwencyjnie.
+Plik `backend/.env.example` pozostaje wzorcem konfiguracji
+na potrzeby uruchamiania Laravel poza Dockerem.
+
+Szczegóły konfiguracji PostgreSQL opisano
+w [docs/database.md](../docs/database.md).
+
+## Migracje
 
 ```bash
-php artisan test
+docker compose exec backend php artisan migrate
+docker compose exec backend php artisan migrate:status
 ```
 
-Sprawdzenie formatowania kodu PHP bez wprowadzania zmian:
+## Testy i jakość kodu
+
+Testy korzystają z osobnej bazy `mealmind_test`.
+Kontener PostgreSQL musi być uruchomiony.
 
 ```bash
-php vendor/bin/pint --test
+docker compose exec backend php artisan test
+docker compose exec backend php vendor/bin/pint --test
 ```
 
-## Endpoint `GET /api/health`
+Testy uruchamiamy sekwencyjnie.
 
-Endpoint jest dostępny bez uwierzytelniania i sprawdza wyłącznie dostępność aplikacji. Nie weryfikuje stanu bazy danych ani innych usług.
+W przypadku wykrycia zbuforowanej konfiguracji Laravel:
 
 ```bash
-curl -i http://127.0.0.1:8000/api/health
+docker compose exec backend php artisan config:clear
 ```
 
-W systemie Windows użyj `curl.exe`.
+## Queue Worker
 
-Oczekiwana odpowiedź: kod HTTP `200`, nagłówek `Content-Type: application/json` oraz treść:
+Kolejka Laravel działa w osobnym kontenerze `queue-worker`,
+korzystającym z tego samego obrazu co backend.
+
+W środowisku deweloperskim wykorzystywane jest polecenie
+`php artisan queue:listen`, umożliwiające korzystanie
+z aktualnego kodu podczas wykonywania kolejnych zadań.
+
+```bash
+docker compose logs -f queue-worker
+```
+
+## Endpoint kontrolny
+
+`GET /api/health` sprawdza dostępność aplikacji Laravel.
+Nie weryfikuje stanu PostgreSQL ani pozostałych usług.
+
+Adres:
+
+http://localhost:8000/api/health
+
+Oczekiwana odpowiedź: HTTP 200 oraz JSON:
 
 ```json
-{"status":"ok"}
+{
+  "status": "ok"
+}
+```
+
+## Automatyczne odświeżanie kodu
+
+Katalogi kodu aplikacji są montowane w kontenerach backendu
+i Queue Workera za pomocą bind mounts.
+
+Zmiany kodu w zamontowanych katalogach nie wymagają
+przebudowy obrazów.
+
+Po zmianie zależności Composer lub Dockerfile należy wykonać:
+
+```bash
+docker compose up -d --build backend queue-worker
 ```

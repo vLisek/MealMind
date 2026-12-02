@@ -226,6 +226,10 @@ Podstawowe zasady formatowania definiuje globalny plik `.editorconfig`.
 - Makefile: tabulatory.
 - Pliki powinny kończyć się znakiem nowej linii.
 
+Globalny plik `.gitattributes` wymusza zakończenia linii LF
+w plikach tekstowych niezależnie od systemu operacyjnego
+oraz lokalnej konfiguracji Git.
+
 Szczegółowe zasady formatowania poszczególnych języków mogą być
 definiowane przez narzędzia wykorzystywane w odpowiednich
 komponentach aplikacji.

@@ -2,6 +2,61 @@
 
 Niezależna usługa obliczeniowa projektu MealMind zbudowana w oparciu o **Python 3.13** oraz **FastAPI**, przeznaczona do obsługi modułów planowania posiłków, skanowania paragonów (OCR), rekomendacji oraz prognozowania (ML).
 
+## Uruchomienie w Dockerze
+
+Usługa Python jest częścią wspólnego środowiska Docker Compose.
+
+Instrukcja pierwszego uruchomienia projektu znajduje się
+w głównym [README.md](../README.md).
+
+```bash
+docker compose up -d
+```
+
+Usługa jest dostępna wewnątrz sieci Docker pod adresem:
+
+`http://python-service:8000`
+
+Port usługi nie jest publikowany na hoście.
+
+Weryfikacja endpointu kontrolnego z kontenera Laravel:
+
+```bash
+docker compose exec backend curl --fail http://python-service:8000/health
+```
+
+Podgląd logów:
+
+```bash
+docker compose logs -f python-service
+```
+
+Docker Compose przekazuje konfigurację usługi z głównego
+pliku `.env`, wykorzystując zmienne z prefiksem `PYTHON_`.
+
+Katalogi `app/` i `tests/` są montowane w kontenerze
+za pomocą bind mounts. Uvicorn automatycznie przeładowuje
+aplikację po zmianie kodu.
+
+Obraz Docker instaluje zależności uruchomieniowe
+z pliku `requirements.txt`.
+
+Testy i kontrolę jakości kodu można wykonać w tymczasowym
+kontenerze z dodatkowymi zależnościami deweloperskimi:
+
+```bash
+docker compose run --rm --no-deps python-service sh -c "pip install --no-cache-dir -r requirements-dev.txt && pytest -v && ruff check . && ruff format --check ."
+```
+
+Po zmianie zależności lub Dockerfile należy wykonać:
+
+```bash
+docker compose up -d --build python-service
+```
+
+Poniższe sekcje opisują również możliwość instalacji
+i uruchamiania usługi poza Dockerem.
+
 ## Wymagania
 
 * Python `3.13` (zweryfikowano na `3.13.5`)

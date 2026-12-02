@@ -1,146 +1,196 @@
 # Baza danych MealMind (PostgreSQL)
 
-Dokument opisuje konfigurację PostgreSQL dla środowiska deweloperskiego i testowego oraz sposób jej weryfikacji. Docelowe wspólne środowisko będzie uruchamiane przez Docker Compose (Issue #7). Do tego czasu bazę uruchamiamy w tymczasowym kontenerze opisanym poniżej.
+Dokument opisuje konfigurację PostgreSQL dla środowiska
+deweloperskiego i testowego projektu MealMind.
+
+Baza danych jest częścią wspólnego środowiska Docker Compose.
+Instrukcja pierwszego uruchomienia projektu znajduje się
+w głównym [README.md](../README.md).
 
 ## Parametry
 
 | Element | Wartość |
 | --- | --- |
-| Wersja PostgreSQL | 18 (obraz `postgres:18`) |
-| Nazwa usługi w Docker Compose | `postgres` (docelowo, Issue #7) |
+| Wersja PostgreSQL | 18 (`postgres:18`) |
+| Nazwa usługi | `postgres` |
 | Baza deweloperska | `mealmind` |
 | Baza testowa | `mealmind_test` |
-| Użytkownik aplikacyjny | `mealmind` (właściciel obu baz, bez uprawnień `SUPERUSER`, `CREATEDB`, `CREATEROLE`, `REPLICATION`) |
-| Użytkownik administracyjny | `postgres` (superuser, używany wyłącznie przy inicjalizacji kontenera) |
-| Port w kontenerze | `5432` |
-| Port na hoście | `127.0.0.1:5432` (w Compose z możliwością zmiany zmienną `POSTGRES_HOST_PORT`) |
-| Dane | wolumen nazwany montowany w `/var/lib/postgresql` (od PostgreSQL 18 katalog danych zależy od wersji) |
+| Użytkownik aplikacyjny | `mealmind` |
+| Użytkownik administracyjny | `postgres` |
+| Port wewnętrzny | `5432` |
+| Port na hoście | `127.0.0.1:5432` |
+| Wolumen | `postgres_data` |
+| Punkt montowania wolumenu | `/var/lib/postgresql` |
 
-Baza testowa jest osobną bazą, więc dane testowe nie mieszają się z deweloperskimi. Konfiguracja nie używa procedur składowanych, funkcji ani triggerów.
+Użytkownik aplikacyjny jest właścicielem obu baz danych i nie
+posiada uprawnień superusera ani uprawnień do tworzenia ról
+i baz danych.
+
+Dane testowe są odseparowane od danych deweloperskich.
+Konfiguracja nie wykorzystuje procedur składowanych,
+funkcji ani triggerów.
 
 ## Zmienne środowiskowe
 
-Backend (plik `backend/.env`, wzór w `backend/.env.example`):
+Konfiguracja Docker Compose wykorzystuje główny plik `.env`,
+tworzony na podstawie `.env.example`.
 
-| Zmienna | Przykład | Opis |
-| --- | --- | --- |
-| `DB_CONNECTION` | `pgsql` | sterownik bazy danych Laravela |
-| `DB_HOST` | `127.0.0.1` | lokalnie spoza Dockera; w sieci Compose nazwa usługi `postgres` |
-| `DB_PORT` | `5432` | port PostgreSQL |
-| `DB_DATABASE` | `mealmind` | baza deweloperska |
-| `DB_USERNAME` | `mealmind` | użytkownik aplikacyjny |
-| `DB_PASSWORD` | `change_me` | hasło użytkownika aplikacyjnego (wartość przykładowa, zmień lokalnie) |
-
-Kontener PostgreSQL (przekazywane przez `docker run` lub Docker Compose):
-
-| Zmienna | Opis |
+| Zmienna | Przeznaczenie |
 | --- | --- |
-| `POSTGRES_PASSWORD` | hasło superusera `postgres`; trafia wyłącznie do kontenera PostgreSQL, nie do backendu |
-| `DB_DATABASE` | nazwa bazy deweloperskiej tworzonej przez skrypt inicjalizacyjny |
-| `DB_USERNAME` | nazwa użytkownika aplikacyjnego |
-| `DB_PASSWORD` | hasło użytkownika aplikacyjnego |
+| `DB_DATABASE` | Nazwa bazy deweloperskiej |
+| `DB_USERNAME` | Użytkownik aplikacyjny |
+| `DB_PASSWORD` | Hasło użytkownika aplikacyjnego |
+| `POSTGRES_PASSWORD` | Hasło użytkownika administracyjnego |
+| `POSTGRES_HOST_PORT` | Port PostgreSQL na hoście |
 
-Nazwa bazy testowej jest stała (`mealmind_test`) i zapisana w skrypcie inicjalizacyjnym oraz w `backend/tests/bootstrap.php`. Nie jest konfigurowalna zmienną środowiskową.
+Hasło użytkownika administracyjnego jest przekazywane
+wyłącznie do kontenera PostgreSQL.
+
+Backend i Queue Worker wykorzystują następujące parametry
+połączenia zdefiniowane w Docker Compose:
+
+- `DB_CONNECTION=pgsql`
+- `DB_HOST=postgres`
+- `DB_PORT=5432`
+
+Podczas łączenia się z bazą spoza Dockera należy korzystać
+z adresu `127.0.0.1` oraz portu określonego przez
+`POSTGRES_HOST_PORT`.
+
+Nazwa bazy testowej `mealmind_test` jest stała i nie jest
+konfigurowalna przez zmienne środowiskowe.
 
 Rzeczywiste pliki `.env` oraz hasła nie są commitowane.
 
-## Skrypt inicjalizacyjny
+## Inicjalizacja
 
-Plik `docker/postgres/init/01-create-role-and-databases.sh` tworzy użytkownika aplikacyjnego oraz obie bazy. Oficjalny obraz `postgres` wykonuje go tylko raz, przy pierwszym starcie z pustym katalogiem danych. Zmiana skryptu nie wpływa na już zainicjalizowany wolumen. Aby ponownie wykonać inicjalizację, trzeba usunąć wolumen (patrz sekcja o resecie środowiska).
+Skrypt `docker/postgres/init/01-create-role-and-databases.sh`
+tworzy użytkownika aplikacyjnego oraz bazę deweloperską
+i testową.
 
-Skrypt odmawia startu, gdy `DB_DATABASE` ma nazwę bazy testowej (`mealmind_test`) albo gdy użytkownik aplikacyjny jest tym samym co superuser.
+Skrypt jest montowany w kontenerze w katalogu
+`/docker-entrypoint-initdb.d` w trybie tylko do odczytu.
 
-## Tymczasowy kontener do czasu Issue #7
+Oficjalny obraz PostgreSQL wykonuje go wyłącznie podczas
+pierwszego uruchomienia z pustym katalogiem danych.
 
-Uruchom z dowolnego katalogu, podając bezwzględną ścieżkę do katalogu `docker/postgres/init` w swoim repozytorium (przykład dla PowerShell). Hasła są wartościami przykładowymi, ustaw własne:
+Zmiana skryptu lub danych dostępowych w `.env` nie aktualizuje
+automatycznie istniejących baz i użytkowników.
 
-```powershell
-docker run -d --name mealmind-postgres-dev `
-  -e POSTGRES_PASSWORD=change_me_superuser `
-  -e DB_DATABASE=mealmind `
-  -e DB_USERNAME=mealmind `
-  -e DB_PASSWORD=change_me `
-  -p 127.0.0.1:5432:5432 `
-  -v mealmind-postgres-dev-data:/var/lib/postgresql `
-  -v "<sciezka-do-repozytorium>\docker\postgres\init:/docker-entrypoint-initdb.d:ro" `
-  postgres:18
-```
+Skrypt odmawia inicjalizacji, jeżeli nazwa bazy deweloperskiej
+jest identyczna z nazwą bazy testowej albo użytkownik
+aplikacyjny jest użytkownikiem administracyjnym.
 
-Sprawdź, że inicjalizacja zakończyła się powodzeniem:
+## Uruchomienie PostgreSQL
 
-```powershell
-docker logs mealmind-postgres-dev
-```
-
-W logach powinny się pojawić komunikaty `CREATE ROLE` oraz dwa razy `CREATE DATABASE`, a na końcu informacja, że system bazy danych jest gotowy do przyjmowania połączeń.
-
-Przed uruchomieniem Docker Compose z Issue #7 usuń ten kontener (patrz poniżej), żeby nie zajmował portu `5432`.
-
-## Konfiguracja backendu
-
-1. Włącz w PHP rozszerzenie `pdo_pgsql` (w systemie Windows odkomentuj `extension=pdo_pgsql` w pliku `php.ini`). Sprawdź: `php -m | Select-String pdo_pgsql`.
-2. W katalogu `backend/` skopiuj plik przykładowy i ustaw w `.env` hasło zgodne z kontenerem:
+Polecenia należy wykonywać w głównym katalogu repozytorium.
 
 ```bash
-cp .env.example .env
-php artisan key:generate
+docker compose up -d --wait postgres
+docker compose ps postgres
 ```
 
-3. Wyczyść konfigurację i sprawdź połączenie:
+Podgląd logów:
 
 ```bash
-php artisan config:clear
-php artisan db:show
+docker compose logs postgres
 ```
-
-Polecenie `db:show` powinno pokazać PostgreSQL 18, połączenie `pgsql` i bazę `mealmind`.
 
 ## Migracje
 
+Migracje wykonywane są za pomocą Laravel.
+
+Podczas pierwszej inicjalizacji środowiska:
+
 ```bash
-php artisan migrate
-php artisan migrate:status
+docker compose run --rm --no-deps backend php artisan migrate
 ```
 
-Migracje startowe Laravela (`users`, `cache`, `jobs`) powinny mieć status `Ran`. Schemat domenowy MealMind nie jest jeszcze częścią konfiguracji bazy.
+Podczas codziennej pracy:
+
+```bash
+docker compose exec backend php artisan migrate
+docker compose exec backend php artisan migrate:status
+```
+
+Weryfikacja połączenia i informacji o bazie:
+
+```bash
+docker compose exec backend php artisan db:show
+```
 
 ## Testy
 
-Testy backendu korzystają z PostgreSQL i bazy `mealmind_test`. Plik startowy `backend/tests/bootstrap.php` wymusza sterownik `pgsql`, bazę `mealmind_test` i pusty `DB_URL` niezależnie od pliku `.env` oraz zmiennych środowiskowych (także tych ustawionych w kontenerze lub w CI), więc testy nie mogą przypadkowo użyć bazy deweloperskiej. Host, port, użytkownik i hasło pochodzą z konfiguracji środowiska. Jeżeli w `backend/bootstrap/cache/config.php` istnieje zbuforowana konfiguracja (`php artisan config:cache`), testy kończą się od razu komunikatem; wystarczy wykonać `php artisan config:clear`. Kontener PostgreSQL musi być uruchomiony.
+Testy backendu korzystają z osobnej bazy `mealmind_test`.
+
+Plik `backend/tests/bootstrap.php` wymusza sterownik `pgsql`,
+nazwę bazy testowej oraz pustą wartość `DB_URL`, niezależnie
+od konfiguracji środowiska.
+
+Host, port, użytkownik i hasło pochodzą z konfiguracji
+połączenia z PostgreSQL.
+
+Testy są uruchamiane sekwencyjnie:
 
 ```bash
-cd backend
-php artisan test
+docker compose exec backend php artisan test
 ```
 
-Testy uruchamiamy sekwencyjnie (bez opcji `--parallel`).
+Jeżeli istnieje zbuforowana konfiguracja Laravel, testy
+zostaną przerwane w celu ochrony danych deweloperskich.
 
-## Weryfikacja uprawnień użytkownika aplikacyjnego
+W takim przypadku należy wykonać:
 
-Atrybuty roli oraz właściciele baz (wszystkie atrybuty poza `rolcanlogin` powinny mieć wartość `f`):
-
-```powershell
-docker exec mealmind-postgres-dev psql -U postgres -d postgres -c "SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls FROM pg_roles WHERE rolname = 'mealmind';"
-docker exec mealmind-postgres-dev psql -U postgres -d postgres -c "SELECT datname, pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname LIKE 'mealmind%' ORDER BY datname;"
+```bash
+docker compose exec backend php artisan config:clear
 ```
 
-Użytkownik aplikacyjny nie może tworzyć ról ani baz (oba polecenia powinny zwrócić `permission denied`):
+## Weryfikacja uprawnień
 
-```powershell
-docker exec -e PGPASSWORD=change_me mealmind-postgres-dev psql -h 127.0.0.1 -U mealmind -d mealmind -c "CREATE ROLE should_fail;"
-docker exec -e PGPASSWORD=change_me mealmind-postgres-dev psql -h 127.0.0.1 -U mealmind -d mealmind -c "CREATE DATABASE should_fail;"
+Poniższe polecenia wykorzystują domyślne nazwy użytkownika
+oraz baz danych.
+
+```bash
+docker compose exec postgres psql -U postgres -d postgres -c "SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls FROM pg_roles WHERE rolname = 'mealmind';"
+
+docker compose exec postgres psql -U postgres -d postgres -c "SELECT datname, pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname IN ('mealmind', 'mealmind_test');"
 ```
 
-## Reset środowiska deweloperskiego
+Wszystkie sprawdzane atrybuty uprawnień użytkownika,
+poza `rolcanlogin`, powinny mieć wartość `f`.
 
-Uwaga: poniższe polecenia usuwają wszystkie dane z lokalnej, deweloperskiej bazy PostgreSQL. Nie używaj ich w środowisku, w którym są dane, których nie chcesz utracić.
+## Trwałość danych
 
-```powershell
-docker rm -f mealmind-postgres-dev
-docker volume rm mealmind-postgres-dev-data
+Dane PostgreSQL są przechowywane w nazwanym wolumenie
+`postgres_data`.
+
+Zatrzymanie środowiska poleceniem:
+
+```bash
+docker compose down
 ```
 
-## Ograniczenia
+nie powoduje usunięcia danych.
 
-- Wspólne środowisko Docker Compose zostanie przygotowane w Issue #7. Ten dokument opisuje tymczasowy kontener.
-- Uruchamianie testów w CI wymaga usługi PostgreSQL w workflow (Issue #8).
+Dane pozostają zachowane również po przebudowaniu
+i ponownym utworzeniu kontenerów.
+
+## Reset środowiska
+
+**Uwaga: poniższe polecenie usuwa dane deweloperskie i testowe
+przechowywane w wolumenie PostgreSQL.**
+
+```bash
+docker compose down -v
+```
+
+Po usunięciu wolumenu należy ponownie uruchomić PostgreSQL
+i wykonać migracje zgodnie z instrukcją pierwszego uruchomienia
+projektu.
+
+Nie należy usuwać wolumenu podczas standardowej pracy.
+
+## Continuous Integration
+
+Środowisko testowe PostgreSQL wykorzystywane przez GitHub
+Actions zostanie skonfigurowane w ramach Issue #8.
