@@ -1,0 +1,2 @@
+# Enforce consistent line endings across operating systems
+* text=auto eol=lf

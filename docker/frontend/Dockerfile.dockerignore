@@ -1,0 +1,28 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+*.local
+
+# Local dependencies
+node_modules/
+
+# Generated files
+dist/
+dist-ssr/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Logs
+logs/
+*.log
+
+# Version control
+.git/
+
+# IDE and operating system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

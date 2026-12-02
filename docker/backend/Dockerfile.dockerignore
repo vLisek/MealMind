@@ -1,0 +1,29 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Local dependencies
+vendor/
+node_modules/
+
+# Generated files
+public/build/
+public/hot
+bootstrap/cache/*.php
+storage/logs/*.log
+database/*.sqlite
+
+# Test artifacts
+.phpunit.cache/
+.phpunit.result.cache
+coverage/
+
+# Version control
+.git/
+
+# IDE and operating system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
