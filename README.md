@@ -85,9 +85,11 @@ MealMind/
 │   └── python-service/
 ├── docs/                  # Dokumentacja techniczna projektu
 ├── .editorconfig          # Wspólne zasady formatowania plików
+├── .gitattributes         # Normalizacja zakończeń linii
 ├── .gitignore             # Reguły ignorowania plików przez Git
 ├── .env.example           # Wzorzec wspólnej konfiguracji środowiska
 ├── docker-compose.yaml    # Konfiguracja Docker Compose
+├── CONTRIBUTING.md        # Zasady współpracy zespołowej
 └── README.md              # Główna dokumentacja projektu
 ```
 
@@ -127,11 +129,16 @@ Wszystkie polecenia należy wykonywać w głównym katalogu repozytorium.
 
    ```bash
    docker compose build backend
-   docker compose run --rm --no-deps -T backend php artisan key:generate --show
+   docker compose run --rm --no-deps -T backend php artisan key:generate --show --no-ansi
    ```
 
    Wygenerowany klucz zapisz jako `APP_KEY` w głównym pliku `.env`.
-   Nie generuj nowego klucza, jeśli został już skonfigurowany.
+   Skopiuj całą wartość klucza, łącznie z prefiksem `base64:`
+   oraz końcowym znakiem `=`.
+
+   Nie udostępniaj wygenerowanego klucza ani nie umieszczaj go
+   w repozytorium. Nie generuj nowego klucza, jeśli został
+   już poprawnie skonfigurowany.
 
 3. Uruchom PostgreSQL i usługę Python.
 
