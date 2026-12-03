@@ -229,6 +229,39 @@ Szczegółowe informacje znajdują się w [dokumentacji bazy danych](docs/databa
 - [Python Service](python-service/README.md)
 - [PostgreSQL](docs/database.md)
 
+## Continuous Integration
+
+Projekt wykorzystuje GitHub Actions do automatycznej
+weryfikacji poprawności kodu.
+
+Workflow zdefiniowany w `.github/workflows/ci.yaml`
+uruchamiany jest automatycznie przy Pull Requestach
+do gałęzi `main` oraz zmianach na tej gałęzi.
+
+Proces CI składa się z czterech niezależnych zadań:
+
+| Zadanie | Zakres weryfikacji |
+| --- | --- |
+| Backend | Composer, migracje, PHPUnit, Laravel Pint |
+| Frontend | ESLint, Prettier, Vitest, TypeScript, Vite |
+| Python Service | Zależności, pytest, Ruff |
+| Docker | Walidacja Docker Compose i budowanie obrazów |
+
+Zadania wykonywane są równolegle w niezależnych
+środowiskach GitHub Actions.
+
+Testy backendu korzystają z tymczasowej instancji
+PostgreSQL 18 oraz osobnej bazy `mealmind_test`.
+
+Proces CI nie wykorzystuje lokalnych danych
+deweloperskich ani rzeczywistych danych dostępowych.
+
+Wyniki weryfikacji dostępne są w zakładce Actions
+oraz bezpośrednio w Pull Requestach.
+
+Wszystkie wymagane kontrole muszą zakończyć się
+powodzeniem przed zintegrowaniem zmian z gałęzią `main`.
+
 ## Standardy pracy zespołowej
 
 Zasady współpracy, nazewnictwa gałęzi, tworzenia commitów,
@@ -252,13 +285,13 @@ Rozwój aplikacji jest podzielony na kamienie milowe oraz tygodniowe sprinty.
 **W trakcie rozwoju — M01: Project Foundation**
 
 Przygotowano strukturę repozytorium, standardy pracy zespołowej,
-podstawowe komponenty aplikacji oraz wspólne środowisko
-deweloperskie oparte na Docker Compose.
+podstawowe komponenty aplikacji, wspólne środowisko
+deweloperskie oparte na Docker Compose oraz konfigurację
+ciągłej integracji z wykorzystaniem GitHub Actions.
 
-Kolejne etapy obejmują konfigurację ciągłej integracji (CI),
-implementację komunikacji między usługami oraz końcową
-weryfikację środowiska deweloperskiego przez wszystkich
-członków zespołu.
+Kolejne etapy obejmują implementację komunikacji między
+usługami oraz końcową weryfikację środowiska deweloperskiego
+przez wszystkich członków zespołu.
 
 Przedstawione funkcjonalności biznesowe oraz inteligentne
 mechanizmy aplikacji opisują docelowe założenia projektu

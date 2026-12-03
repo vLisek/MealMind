@@ -192,5 +192,30 @@ Nie należy usuwać wolumenu podczas standardowej pracy.
 
 ## Continuous Integration
 
-Środowisko testowe PostgreSQL wykorzystywane przez GitHub
-Actions zostanie skonfigurowane w ramach Issue #8.
+Workflow GitHub Actions uruchamia tymczasową instancję
+PostgreSQL 18 za pomocą istniejącej konfiguracji Docker Compose.
+
+Środowisko CI wykorzystuje:
+
+| Element | Wartość |
+| --- | --- |
+| Projekt Docker Compose | `mealmind-ci` |
+| Host PostgreSQL | `127.0.0.1` |
+| Port PostgreSQL | `55432` |
+| Baza testowa | `mealmind_test` |
+| Użytkownik aplikacyjny | `mealmind` |
+
+Istniejący skrypt inicjalizacyjny tworzy użytkownika
+aplikacyjnego oraz obie bazy danych.
+
+Migracje i testy Laravel wykonywane są wyłącznie
+na bazie `mealmind_test`.
+
+Środowisko CI wykorzystuje tymczasowe dane dostępowe
+i nie posiada dostępu do lokalnych baz deweloperskich.
+
+Po zakończeniu zadania kontener PostgreSQL i jego wolumen
+są usuwane, również w przypadku niepowodzenia testów.
+
+Konfiguracja procesu znajduje się w pliku
+[.github/workflows/ci.yaml](../.github/workflows/ci.yaml).

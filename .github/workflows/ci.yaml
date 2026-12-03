@@ -1,0 +1,208 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: backend
+
+    env:
+      APP_ENV: testing
+      APP_DEBUG: "false"
+      DB_CONNECTION: pgsql
+      DB_URL: ""
+      DB_HOST: 127.0.0.1
+      DB_PORT: "55432"
+      DB_DATABASE: mealmind_test
+      DB_USERNAME: mealmind
+      DB_PASSWORD: ci_app_password
+      POSTGRES_PASSWORD: ci_superuser_password
+      POSTGRES_HOST_PORT: "55432"
+      SESSION_DRIVER: array
+      CACHE_STORE: array
+      QUEUE_CONNECTION: sync
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: ctype, dom, fileinfo, mbstring, pdo_pgsql, intl, pcntl, xml, xmlwriter
+          tools: composer:v2
+          coverage: none
+
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-php-8.5-composer-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-php-8.5-composer-
+
+      - name: Prepare Laravel environment
+        run: cp .env.example .env
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Check platform requirements
+        run: composer check-platform-reqs
+
+      - name: Generate application key
+        run: php artisan key:generate --force --no-interaction
+
+      - name: Start PostgreSQL
+        working-directory: .
+        env:
+          DB_DATABASE: mealmind
+        run: docker compose -p mealmind-ci --env-file .env.example up -d --wait --wait-timeout 120 postgres
+
+      - name: Run test database migrations
+        run: php artisan migrate --force --no-interaction
+
+      - name: Run backend tests
+        run: php artisan test
+
+      - name: Check code formatting
+        run: php vendor/bin/pint --test
+
+      - name: Show PostgreSQL logs on failure
+        if: failure()
+        working-directory: .
+        run: docker compose -p mealmind-ci --env-file .env.example logs postgres
+
+      - name: Stop PostgreSQL
+        if: always()
+        working-directory: .
+        run: docker compose -p mealmind-ci --env-file .env.example down -v
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    env:
+      CI: "true"
+      VITE_APP_NAME: MealMind
+      VITE_API_BASE_URL: http://localhost:8000/api
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install npm dependencies
+        run: npm ci --engine-strict
+
+      - name: Check code quality
+        run: npm run lint
+
+      - name: Check code formatting
+        run: npm run format:check
+
+      - name: Run frontend tests
+        run: npm test
+
+      - name: Check TypeScript and build application
+        run: npm run build
+
+  python-service:
+    name: Python Service
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: python-service
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            python-service/requirements.txt
+            python-service/requirements-dev.txt
+
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Check dependency compatibility
+        run: python -m pip check
+
+      - name: Check code quality
+        run: ruff check .
+
+      - name: Check code formatting
+        run: ruff format --check .
+
+      - name: Run Python tests
+        run: python -m pytest -v
+
+  docker:
+    name: Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check Docker environment
+        run: |
+          docker version
+          docker compose version
+
+      - name: Validate Docker Compose configuration
+        run: docker compose --env-file .env.example config --quiet
+
+      - name: Build application images
+        run: docker compose --env-file .env.example build backend frontend python-service
