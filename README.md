@@ -202,9 +202,14 @@ Kod źródłowy jest udostępniany kontenerom za pomocą bind mounts.
 - React wykorzystuje Vite Hot Module Replacement.
 - Laravel korzysta z aktualnego kodu przy kolejnych żądaniach HTTP.
 - Python wykorzystuje mechanizm automatycznego przeładowywania Uvicorn.
-- Queue Worker korzysta z aktualnego kodu dzięki `queue:listen`.
+- Queue Worker uruchamia `php artisan queue:work` jako proces ciągły
+  (wymagane, aby egzekwować timeout pojedynczego zadania — szczegóły
+  w [backend/README.md](backend/README.md)) i **nie** ładuje kodu na
+  bieżąco: po zmianie plików zamontowanych do backendu/workera należy
+  wykonać `docker compose restart queue-worker`.
 
-Zmiany w zamontowanych katalogach kodu nie wymagają przebudowy obrazów.
+Zmiany w zamontowanych katalogach kodu (poza Queue Workerem) nie
+wymagają przebudowy obrazów.
 
 Zmiana zależności, Dockerfile lub plików konfiguracyjnych spoza
 zamontowanych katalogów wymaga przebudowy odpowiedniego obrazu.
