@@ -90,7 +90,7 @@ describe('apiClient: getStatus', () => {
     });
   });
 
-  it('classifies an aborted request as a timeout', async () => {
+  it('classifies a request that times out before any response as a timeout', async () => {
     vi.useFakeTimers();
 
     const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
@@ -111,6 +111,76 @@ describe('apiClient: getStatus', () => {
     expect(result).toEqual({
       ok: false,
       error: { kind: 'request_timeout', message: 'Request timed out after 5000ms.' },
+    });
+  });
+
+  it('classifies a request that times out while the body is still being read as a timeout', async () => {
+    // Regression test: headers arrive immediately (fetch() resolves), but
+    // the body stream stalls. The timeout must still apply to reading the
+    // body, not just to waiting for the initial response.
+    vi.useFakeTimers();
+
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      return Promise.resolve({
+        status: 200,
+        text: () =>
+          new Promise<string>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('The operation was aborted.', 'AbortError'));
+            });
+          }),
+      } as unknown as Response);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const resultPromise = getStatus({ timeoutMs: 5000 });
+
+    await vi.advanceTimersByTimeAsync(5000);
+
+    const result = await resultPromise;
+
+    expect(result).toEqual({
+      ok: false,
+      error: { kind: 'request_timeout', message: 'Request timed out after 5000ms.' },
+    });
+  });
+
+  it('returns request_aborted immediately for an already-aborted signal, without calling fetch', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const controller = new AbortController();
+    controller.abort();
+
+    const result = await getStatus({ signal: controller.signal });
+
+    expect(result).toEqual({
+      ok: false,
+      error: { kind: 'request_aborted', message: 'Request was aborted before it started.' },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('classifies an externally aborted in-flight request as request_aborted, not a timeout', async () => {
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+        });
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const controller = new AbortController();
+    const resultPromise = getStatus({ signal: controller.signal, timeoutMs: 60_000 });
+
+    controller.abort();
+
+    const result = await resultPromise;
+
+    expect(result).toEqual({
+      ok: false,
+      error: { kind: 'request_aborted', message: 'Request was aborted.' },
     });
   });
 
@@ -150,6 +220,43 @@ describe('apiClient: getStatus', () => {
         status: 200,
       },
     });
+  });
+
+  it('classifies "data": null as invalid rather than throwing or passing it through', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ data: null })));
+
+    const result = await getStatus();
+
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        kind: 'invalid_response',
+        message: 'The server response "data" did not match the expected shape.',
+        status: 200,
+      },
+    });
+  });
+
+  it('classifies an empty "data" object as invalid for the status endpoint', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ data: {} })));
+
+    const result = await getStatus();
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.kind).toBe('invalid_response');
+    }
+  });
+
+  it('classifies a non-string "status" field as invalid for the status endpoint', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ data: { status: 123 } })));
+
+    const result = await getStatus();
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.kind).toBe('invalid_response');
+    }
   });
 
   it('classifies a non-2xx response missing the "error" envelope as invalid', async () => {

@@ -32,5 +32,17 @@ class StatusEndpointTest extends TestCase
                     'message' => 'The HTTP method used is not allowed for this endpoint.',
                 ],
             ]);
+
+        // The "Allow" header, listing the methods that are actually
+        // allowed, must survive our custom JSON rendering - Laravel's own
+        // default rendering for this exception does not forward it
+        // automatically, so it has to be copied across explicitly.
+        $allowHeader = $response->headers->get('Allow');
+
+        $this->assertNotNull(
+            $allowHeader,
+            'Expected an "Allow" header listing the methods that are allowed for this route.',
+        );
+        $this->assertStringContainsString('GET', $allowHeader);
     }
 }

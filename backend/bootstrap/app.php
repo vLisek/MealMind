@@ -59,7 +59,10 @@ return Application::configure(basePath: dirname(__DIR__))
             ], 404);
         });
 
-        // 405 - route exists but not for this HTTP method.
+        // 405 - route exists but not for this HTTP method. Laravel's own
+        // default JSON rendering for this exception does not forward its
+        // headers, so the "Allow" header (listing the methods that are
+        // allowed) has to be copied across explicitly or clients lose it.
         $exceptions->render(function (MethodNotAllowedHttpException $e, Request $request) {
             if (! $request->is('api/*')) {
                 return null;
@@ -70,7 +73,7 @@ return Application::configure(basePath: dirname(__DIR__))
                     'code' => 'method_not_allowed',
                     'message' => 'The HTTP method used is not allowed for this endpoint.',
                 ],
-            ], 405);
+            ], 405, $e->getHeaders());
         });
 
         // Fallback for anything truly unexpected on api/* (registered last,
@@ -78,9 +81,17 @@ return Application::configure(basePath: dirname(__DIR__))
         // Any other HTTP exception (401/403/429/...) is left to Laravel's
         // default JSON rendering rather than being flattened to 500 - none
         // of those status codes are in scope for this contract yet, since
-        // there is no auth or rate limiting on these routes.
+        // there is no auth or rate limiting on these routes. An *explicit*
+        // 500 (e.g. abort(500) or `throw new HttpException(500, ...)`) is
+        // still wrapped in the same safe envelope as any other unexpected
+        // error, since from the client's point of view both are the same
+        // thing.
         $exceptions->render(function (Throwable $e, Request $request) {
-            if (! $request->is('api/*') || $e instanceof HttpExceptionInterface) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+
+            if ($e instanceof HttpExceptionInterface && $e->getStatusCode() !== 500) {
                 return null;
             }
 

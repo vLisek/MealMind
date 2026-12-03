@@ -56,15 +56,24 @@ współdzielony przez wszystkie wywołania API.
 Charakterystyka klienta:
 
 - limit czasu żądania (domyślnie 10 s) realizowany przez
-  `AbortController`,
+  `AbortController` — obejmuje też odczyt treści odpowiedzi, nie
+  tylko oczekiwanie na nagłówki,
+- opcjonalny zewnętrzny `AbortSignal` pozwala anulować żądanie
+  niezależnie od timeoutu (np. przy pollingu statusu zadań),
 - brak automatycznych ponowień żądań — w szczególności żądania
   `POST` nigdy nie są ponawiane automatycznie, aby uniknąć
   przypadkowego powielenia akcji,
-- klasyfikacja błędów na cztery rodzaje: `network_error`
+- walidacja kształtu pola `data` dla konkretnego wywołania (samo
+  wystąpienie klucza `data` w odpowiedzi nie jest uznawane za
+  dowód poprawności jego zawartości),
+- klasyfikacja błędów na pięć rodzajów: `network_error`
   (żądanie nie dotarło do serwera), `request_timeout`
-  (przekroczono limit czasu), `invalid_response` (odpowiedź nie
-  pasuje do oczekiwanej koperty) oraz `api_error` (serwer zwrócił
-  poprawnie sformatowany błąd zgodnie z kontraktem API).
+  (przekroczono limit czasu, łącznie z odczytem body),
+  `request_aborted` (żądanie anulowane przez wywołującego),
+  `invalid_response` (odpowiedź nie pasuje do oczekiwanej koperty
+  lub `data` nie przechodzi walidacji kształtu) oraz `api_error`
+  (serwer zwrócił poprawnie sformatowany błąd zgodnie z kontraktem
+  API).
 
 Pełny opis kontraktu API (format odpowiedzi, kody błędów, CORS)
 znajduje się w

@@ -79,4 +79,26 @@ class ApiErrorHandlingTest extends TestCase
                 ],
             ]);
     }
+
+    public function test_explicit_http_500_returns_the_same_safe_envelope(): void
+    {
+        // An explicit abort(500) is a Symfony HttpExceptionInterface, unlike
+        // a plain RuntimeException above - it must still be wrapped in the
+        // same safe envelope rather than falling through to Laravel's
+        // default rendering, which could leak the raw exception message.
+        Route::get('api/_test/explicit-boom', function () {
+            abort(500, 'Something only the server should know about.');
+        });
+
+        $response = $this->get('/api/_test/explicit-boom');
+
+        $response
+            ->assertStatus(500)
+            ->assertExactJson([
+                'error' => [
+                    'code' => 'internal_error',
+                    'message' => 'An unexpected error occurred.',
+                ],
+            ]);
+    }
 }

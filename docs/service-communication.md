@@ -107,16 +107,37 @@ originu, zamiast sprawdzać jego brak.
 oparty o natywne `fetch`, bez dodatkowych bibliotek HTTP.
 
 - limit czasu żądania: domyślnie 10 s, realizowany przez
-  `AbortController`,
+  `AbortController`. Limit obejmuje **cały** cykl życia żądania,
+  łącznie z odczytem treści odpowiedzi (`response.text()`) — wolny
+  lub zawieszony strumień body, nawet jeśli nagłówki już dotarły,
+  nadal liczy się do limitu czasu i zostanie przerwany,
+- opcjonalny zewnętrzny `signal` (`AbortSignal`) pozwala wywołującemu
+  anulować żądanie niezależnie od timeoutu. Sygnał już anulowany
+  przed startem żądania jest wykrywany synchronicznie na wejściu do
+  funkcji — żądanie w ogóle nie jest wysyłane,
 - brak automatycznego ponawiania żądań — w szczególności `POST`
   nigdy nie jest ponawiany automatycznie,
-- klasyfikacja wyniku na cztery rodzaje błędów:
+- klasyfikacja wyniku na pięć rodzajów błędów:
   - `network_error` — żądanie nie dotarło do serwera,
-  - `request_timeout` — przekroczono limit czasu,
+  - `request_timeout` — przekroczono limit czasu (obejmujący też
+    odczyt treści odpowiedzi),
+  - `request_aborted` — żądanie zostało anulowane przez
+    wywołującego (zewnętrzny `signal`), odróżniane od timeoutu i
+    błędu sieciowego; przyda się przy pollingu statusu zadań
+    w kolejnym PR-ze,
   - `invalid_response` — odpowiedź serwera nie pasuje do
-    oczekiwanej koperty (`data`/`error`),
+    oczekiwanej koperty (`data`/`error`) **lub** pole `data` nie
+    przechodzi walidacji kształtu właściwej dla danego wywołania
+    (np. `{"data": null}` lub `{"data": {}}` dla endpointu
+    zwracającego `StatusPayload`) — sama obecność klucza `data`
+    nie jest traktowana jako wystarczający dowód poprawności,
   - `api_error` — serwer zwrócił poprawnie sformatowaną kopertę
     błędu zgodną z kontraktem opisanym wyżej.
+
+Walidacja kształtu `data` jest opcjonalna i podawana per wywołanie
+(parametr `validateData`) — np. `getStatus()` używa predykatu
+`isStatusPayload`, który wymaga niepustego pola `status` typu
+`string`.
 
 ## Demonstracyjny endpoint
 
