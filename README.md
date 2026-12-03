@@ -228,6 +228,7 @@ Szczegółowe informacje znajdują się w [dokumentacji bazy danych](docs/databa
 - [React Frontend](frontend/README.md)
 - [Python Service](python-service/README.md)
 - [PostgreSQL](docs/database.md)
+- [Komunikacja frontend–backend](docs/service-communication.md)
 
 ## Continuous Integration
 
@@ -289,9 +290,11 @@ podstawowe komponenty aplikacji, wspólne środowisko
 deweloperskie oparte na Docker Compose oraz konfigurację
 ciągłej integracji z wykorzystaniem GitHub Actions.
 
-Kolejne etapy obejmują implementację komunikacji między
-usługami oraz końcową weryfikację środowiska deweloperskiego
-przez wszystkich członków zespołu.
+Ustanowiono komunikację pomiędzy frontendem a backendem (format
+odpowiedzi API, CORS, wspólny klient HTTP) — szczegóły w
+[docs/service-communication.md](docs/service-communication.md).
+Komunikacja backendu z usługą Python oraz przetwarzanie zadań
+asynchronicznych są w trakcie realizacji.
 
 Przedstawione funkcjonalności biznesowe oraz inteligentne
 mechanizmy aplikacji opisują docelowe założenia projektu

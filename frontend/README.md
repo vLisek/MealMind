@@ -47,6 +47,34 @@ i nie mogą zawierać poufnych danych.
 Plik `frontend/.env.example` pozostaje wzorcem konfiguracji
 na potrzeby uruchamiania aplikacji poza Dockerem.
 
+## Komunikacja z backendem
+
+`src/services/apiClient.ts` to wspólny klient HTTP oparty
+o natywne `fetch` (bez dodatkowych bibliotek typu Axios),
+współdzielony przez wszystkie wywołania API.
+
+Charakterystyka klienta:
+
+- limit czasu żądania (domyślnie 10 s) realizowany przez
+  `AbortController`,
+- brak automatycznych ponowień żądań — w szczególności żądania
+  `POST` nigdy nie są ponawiane automatycznie, aby uniknąć
+  przypadkowego powielenia akcji,
+- klasyfikacja błędów na cztery rodzaje: `network_error`
+  (żądanie nie dotarło do serwera), `request_timeout`
+  (przekroczono limit czasu), `invalid_response` (odpowiedź nie
+  pasuje do oczekiwanej koperty) oraz `api_error` (serwer zwrócił
+  poprawnie sformatowany błąd zgodnie z kontraktem API).
+
+Pełny opis kontraktu API (format odpowiedzi, kody błędów, CORS)
+znajduje się w
+[docs/service-communication.md](../docs/service-communication.md).
+
+Na stronie głównej aplikacji (`src/views/HomeView.tsx`) znajduje
+się przycisk „Sprawdź połączenie z backendem”, wykorzystujący
+demonstracyjny endpoint `GET /api/status` do weryfikacji
+komunikacji frontend–backend.
+
 ## Automatyczne odświeżanie kodu
 
 Katalog `frontend/src` jest montowany w kontenerze za pomocą
