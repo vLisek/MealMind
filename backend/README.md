@@ -11,9 +11,14 @@ Przygotowano szkielet aplikacji Laravel, endpoint kontrolny
 `GET /api/health`, połączenie z PostgreSQL, konfigurację bazy
 testowej oraz środowisko Docker Compose.
 
+Skonfigurowano komunikację z frontendem: CORS ograniczony do
+jednego dozwolonego originu, ujednolicony format odpowiedzi API
+(sukces/błąd) oraz demonstracyjny endpoint `GET /api/status`.
+Szczegóły opisano w [docs/service-communication.md](../docs/service-communication.md).
+
 Funkcjonalności biznesowe, uwierzytelnianie, modele domenowe
-i mechanizmy komunikacji aplikacyjnej z pozostałymi usługami
-będą implementowane w kolejnych zadaniach.
+i komunikacja z usługą Python będą implementowane w kolejnych
+zadaniach.
 
 ## Wymagania
 
@@ -61,6 +66,16 @@ na potrzeby uruchamiania Laravel poza Dockerem.
 Szczegóły konfiguracji PostgreSQL opisano
 w [docs/database.md](../docs/database.md).
 
+### CORS
+
+Zmienna `FRONTEND_URL` (domyślnie `http://localhost:5173`)
+określa jedyny dozwolony origin dla żądań `api/*`, zgodnie
+z konfiguracją w `backend/config/cors.php`.
+
+Po zmianie `FRONTEND_URL` należy zrestartować kontener backendu
+(`docker compose restart backend`), ponieważ plik konfiguracyjny
+jest odczytywany przy starcie aplikacji.
+
 ## Migracje
 
 ```bash
@@ -99,7 +114,7 @@ z aktualnego kodu podczas wykonywania kolejnych zadań.
 docker compose logs -f queue-worker
 ```
 
-## Endpoint kontrolny
+## Endpointy kontrolne
 
 `GET /api/health` sprawdza dostępność aplikacji Laravel.
 Nie weryfikuje stanu PostgreSQL ani pozostałych usług.
@@ -108,11 +123,25 @@ Adres:
 
 http://localhost:8000/api/health
 
-Oczekiwana odpowiedź: HTTP 200 oraz JSON:
+Oczekiwana odpowiedź: HTTP 200 oraz JSON (bez dodatkowej koperty):
 
 ```json
 {
   "status": "ok"
+}
+```
+
+`GET /api/status` to demonstracyjny endpoint wykorzystywany do
+weryfikacji komunikacji frontend–backend. W odróżnieniu od
+`/api/health`, odpowiedź jest opakowana zgodnie ze standardową
+kopertą API opisaną w
+[docs/service-communication.md](../docs/service-communication.md):
+
+```json
+{
+  "data": {
+    "status": "ok"
+  }
 }
 ```
 
@@ -121,11 +150,17 @@ Oczekiwana odpowiedź: HTTP 200 oraz JSON:
 Katalogi kodu aplikacji są montowane w kontenerach backendu
 i Queue Workera za pomocą bind mounts.
 
-Zmiany kodu w zamontowanych katalogach nie wymagają
-przebudowy obrazów.
-
-Po zmianie zależności Composer lub Dockerfile należy wykonać:
+Katalog `bootstrap/` (w tym konfiguracja obsługi wyjątków
+w `bootstrap/app.php`) nie jest zamontowany — zmiany w nim
+wymagają przebudowy obrazu:
 
 ```bash
 docker compose up -d --build backend queue-worker
 ```
+
+Pozostałe zmiany kodu w zamontowanych katalogach (`app`, `config`,
+`database`, `routes`, `resources`, `public`, `tests`) nie wymagają
+przebudowy obrazów.
+
+Po zmianie zależności Composer lub Dockerfile należy wykonać
+analogiczną przebudowę.
