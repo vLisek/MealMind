@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\TaskController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/health', function () {
@@ -17,3 +18,7 @@ Route::get('/status', function () {
         ],
     ]);
 });
+
+// Demo async task endpoints (#9): queue an echo task and poll its state.
+Route::post('/tasks', [TaskController::class, 'store']);
+Route::get('/tasks/{task}', [TaskController::class, 'show']);

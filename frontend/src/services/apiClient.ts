@@ -1,4 +1,13 @@
-import type { ApiClientError, ApiErrorEnvelope, ApiResult, ApiSuccessEnvelope } from '../types/api';
+import type {
+  ApiClientError,
+  ApiErrorEnvelope,
+  ApiResult,
+  ApiSuccessEnvelope,
+  CreateTaskPayload,
+  TaskErrorPayload,
+  TaskPayload,
+  TaskStatus,
+} from '../types/api';
 
 /**
  * Base URL for the backend API, e.g. "http://localhost:8000/api".
@@ -229,5 +238,69 @@ export function getStatus(options?: Pick<RequestOptions<StatusPayload>, 'timeout
   });
 }
 
-// Exported for testing and for future endpoints (PR B) to reuse.
+const TASK_STATUSES: ReadonlySet<TaskStatus> = new Set(['queued', 'running', 'succeeded', 'failed']);
+
+function isTaskStatus(value: unknown): value is TaskStatus {
+  return typeof value === 'string' && TASK_STATUSES.has(value as TaskStatus);
+}
+
+function isTaskErrorPayload(value: unknown): value is TaskErrorPayload {
+  return isPlainObject(value) && typeof value.code === 'string' && typeof value.message === 'string';
+}
+
+function isCreateTaskPayload(value: unknown): value is CreateTaskPayload {
+  return isPlainObject(value) && typeof value.id === 'string' && isTaskStatus(value.status);
+}
+
+function isTaskPayload(value: unknown): value is TaskPayload {
+  if (!isPlainObject(value) || typeof value.id !== 'string' || !isTaskStatus(value.status)) {
+    return false;
+  }
+
+  const result = value.result;
+  const hasValidResult =
+    result === null || (isPlainObject(result) && typeof result.message === 'string');
+
+  const error = value.error;
+  const hasValidError = error === null || isTaskErrorPayload(error);
+
+  return (
+    hasValidResult &&
+    hasValidError &&
+    typeof value.attempts === 'number' &&
+    typeof value.created_at === 'string' &&
+    typeof value.updated_at === 'string' &&
+    (value.started_at === null || typeof value.started_at === 'string') &&
+    (value.finished_at === null || typeof value.finished_at === 'string')
+  );
+}
+
+/** Queues a new demo "echo" task run (#9). Resolves once the server has
+ *  accepted and queued it (HTTP 202) - the task itself runs asynchronously,
+ *  see {@link getTask}. */
+export function createTask(
+  message: string,
+  options?: Pick<RequestOptions<CreateTaskPayload>, 'timeoutMs' | 'signal'>,
+) {
+  return apiFetch<CreateTaskPayload>('/tasks', {
+    method: 'POST',
+    body: { message },
+    validateData: isCreateTaskPayload,
+    ...options,
+  });
+}
+
+/** Fetches the current state of a task run created via {@link createTask}. */
+export function getTask(
+  id: string,
+  options?: Pick<RequestOptions<TaskPayload>, 'timeoutMs' | 'signal'>,
+) {
+  return apiFetch<TaskPayload>(`/tasks/${encodeURIComponent(id)}`, {
+    method: 'GET',
+    validateData: isTaskPayload,
+    ...options,
+  });
+}
+
+// Exported for testing and for future endpoints to reuse.
 export { apiFetch };

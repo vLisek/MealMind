@@ -84,6 +84,21 @@ się przycisk „Sprawdź połączenie z backendem”, wykorzystujący
 demonstracyjny endpoint `GET /api/status` do weryfikacji
 komunikacji frontend–backend.
 
+## Zadanie asynchroniczne (demo)
+
+Sekcja „Zadanie asynchroniczne (demo)” na stronie głównej demonstruje
+pełny cykl zadania obsługiwanego przez kolejkę Laravel i usługę
+Python: formularz wysyła wiadomość przez `createTask()`
+(`POST /api/tasks`), a hook `src/hooks/useTaskPolling.ts` odpytuje
+następnie `getTask()` (`GET /api/tasks/{id}`) co ok. 1 s, aż zadanie
+osiągnie stan `succeeded`/`failed`, upłynie limit 120 s lub
+użytkownik anuluje przyciskiem „Anuluj”. W trakcie trwania zadania
+formularz blokuje ponowne wysłanie. Polling zawsze zatrzymuje się
+przy odmontowaniu komponentu, rozpoczęciu nowego zadania lub
+osiągnięciu stanu końcowego (`AbortController`). Pełny kontrakt
+`POST /api/tasks`/`GET /api/tasks/{id}` i kody błędów opisano w
+[docs/service-communication.md](../docs/service-communication.md).
+
 ## Automatyczne odświeżanie kodu
 
 Katalog `frontend/src` jest montowany w kontenerze za pomocą

@@ -291,10 +291,12 @@ deweloperskie oparte na Docker Compose oraz konfigurację
 ciągłej integracji z wykorzystaniem GitHub Actions.
 
 Ustanowiono komunikację pomiędzy frontendem a backendem (format
-odpowiedzi API, CORS, wspólny klient HTTP) — szczegóły w
+odpowiedzi API, CORS, wspólny klient HTTP), komunikację backendu
+z usługą Python (`PythonServiceClient`) oraz przetwarzanie zadań
+asynchronicznych przez kolejkę Laravel (`POST /api/tasks`,
+`GET /api/tasks/{id}`, ponowienia i backoff) wraz z demonstracją we
+frontendzie — szczegóły w
 [docs/service-communication.md](docs/service-communication.md).
-Komunikacja backendu z usługą Python oraz przetwarzanie zadań
-asynchronicznych są w trakcie realizacji.
 
 Przedstawione funkcjonalności biznesowe oraz inteligentne
 mechanizmy aplikacji opisują docelowe założenia projektu

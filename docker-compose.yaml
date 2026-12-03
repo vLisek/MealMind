@@ -23,6 +23,8 @@ x-laravel: &laravel
     CACHE_STORE: database
     QUEUE_CONNECTION: database
     FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+    PYTHON_SERVICE_URL: ${PYTHON_SERVICE_URL:-http://python-service:8000}
+    PYTHON_SERVICE_TIMEOUT: ${PYTHON_SERVICE_TIMEOUT:-5}
   volumes:
     - ./backend/app:/app/app
     - ./backend/config:/app/config

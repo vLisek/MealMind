@@ -16,9 +16,15 @@ jednego dozwolonego originu, ujednolicony format odpowiedzi API
 (sukces/błąd) oraz demonstracyjny endpoint `GET /api/status`.
 Szczegóły opisano w [docs/service-communication.md](../docs/service-communication.md).
 
-Funkcjonalności biznesowe, uwierzytelnianie, modele domenowe
-i komunikacja z usługą Python będą implementowane w kolejnych
-zadaniach.
+Skonfigurowano komunikację z usługą Python oraz asynchroniczne
+przetwarzanie zadań: klient `App\Services\PythonServiceClient`,
+kolejkowany `App\Jobs\RunEchoTask` z ponowieniami i backoffem oraz
+endpointy `POST /api/tasks` i `GET /api/tasks/{id}`. Szczegóły
+kontraktu opisano w
+[docs/service-communication.md](../docs/service-communication.md).
+
+Funkcjonalności biznesowe, uwierzytelnianie i modele domenowe
+będą implementowane w kolejnych zadaniach.
 
 ## Wymagania
 
@@ -113,6 +119,36 @@ z aktualnego kodu podczas wykonywania kolejnych zadań.
 ```bash
 docker compose logs -f queue-worker
 ```
+
+Jedynym zadaniem kolejkowanym obecnie jest `App\Jobs\RunEchoTask`
+(demonstracyjne zadanie `/echo`, zadanie #9): maksymalnie 3 próby,
+odstępy 5 s i 15 s, timeout pojedynczej próby 30 s. Domyślny timeout
+procesu `queue:listen` (60 s) pozostaje większy niż timeout
+pojedynczej próby joba — zmiana na `queue:work` lub obniżenie tego
+limitu wymaga uzgodnienia z zespołem.
+
+## Usługa Python i zadania asynchroniczne
+
+Backend komunikuje się z wewnętrzną usługą Python wyłącznie przez
+`App\Services\PythonServiceClient` (nigdy jako publiczne proxy).
+Adres i limity czasu konfigurowane są zmiennymi `PYTHON_SERVICE_URL`
+i `PYTHON_SERVICE_TIMEOUT` (`backend/config/services.php`).
+
+```bash
+docker compose exec backend curl --fail http://python-service:8000/health
+```
+
+`POST /api/tasks` tworzy zadanie demonstracyjne (echo) i zwraca `202`
+z identyfikatorem zadania; `GET /api/tasks/{id}` zwraca jego aktualny
+stan (`queued`/`running`/`succeeded`/`failed`) wraz z wynikiem lub
+bezpiecznym komunikatem błędu. Pełny kontrakt, kody błędów
+(`upstream_timeout`, `upstream_unavailable`, `upstream_error`) oraz
+politykę ponowień opisano w
+[docs/service-communication.md](../docs/service-communication.md).
+
+Migracja `task_runs` (model `App\Models\TaskRun`) przechowuje stan
+każdego zadania demonstracyjnego — UUID, status, payload, wynik,
+kod/komunikat błędu, liczbę prób oraz znaczniki czasu.
 
 ## Endpointy kontrolne
 
