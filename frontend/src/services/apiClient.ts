@@ -238,14 +238,21 @@ export function getStatus(options?: Pick<RequestOptions<StatusPayload>, 'timeout
   });
 }
 
-const TASK_STATUSES: ReadonlySet<TaskStatus> = new Set(['queued', 'running', 'succeeded', 'failed']);
+const TASK_STATUSES: ReadonlySet<TaskStatus> = new Set([
+  'queued',
+  'running',
+  'succeeded',
+  'failed',
+]);
 
 function isTaskStatus(value: unknown): value is TaskStatus {
   return typeof value === 'string' && TASK_STATUSES.has(value as TaskStatus);
 }
 
 function isTaskErrorPayload(value: unknown): value is TaskErrorPayload {
-  return isPlainObject(value) && typeof value.code === 'string' && typeof value.message === 'string';
+  return (
+    isPlainObject(value) && typeof value.code === 'string' && typeof value.message === 'string'
+  );
 }
 
 function isCreateTaskPayload(value: unknown): value is CreateTaskPayload {

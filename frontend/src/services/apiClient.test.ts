@@ -333,7 +333,10 @@ describe('apiClient: createTask', () => {
   });
 
   it('classifies a malformed "data" payload as invalid', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ data: { id: 'abc-123' } }, 202)));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(jsonResponse({ data: { id: 'abc-123' } }, 202)),
+    );
 
     const result = await createTask('Hello');
 
