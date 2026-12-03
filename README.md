@@ -202,9 +202,14 @@ Kod źródłowy jest udostępniany kontenerom za pomocą bind mounts.
 - React wykorzystuje Vite Hot Module Replacement.
 - Laravel korzysta z aktualnego kodu przy kolejnych żądaniach HTTP.
 - Python wykorzystuje mechanizm automatycznego przeładowywania Uvicorn.
-- Queue Worker korzysta z aktualnego kodu dzięki `queue:listen`.
+- Queue Worker uruchamia `php artisan queue:work` jako proces ciągły
+  (wymagane, aby egzekwować timeout pojedynczego zadania — szczegóły
+  w [backend/README.md](backend/README.md)) i **nie** ładuje kodu na
+  bieżąco: po zmianie plików zamontowanych do backendu/workera należy
+  wykonać `docker compose restart queue-worker`.
 
-Zmiany w zamontowanych katalogach kodu nie wymagają przebudowy obrazów.
+Zmiany w zamontowanych katalogach kodu (poza Queue Workerem) nie
+wymagają przebudowy obrazów.
 
 Zmiana zależności, Dockerfile lub plików konfiguracyjnych spoza
 zamontowanych katalogów wymaga przebudowy odpowiedniego obrazu.
@@ -291,10 +296,12 @@ deweloperskie oparte na Docker Compose oraz konfigurację
 ciągłej integracji z wykorzystaniem GitHub Actions.
 
 Ustanowiono komunikację pomiędzy frontendem a backendem (format
-odpowiedzi API, CORS, wspólny klient HTTP) — szczegóły w
+odpowiedzi API, CORS, wspólny klient HTTP), komunikację backendu
+z usługą Python (`PythonServiceClient`) oraz przetwarzanie zadań
+asynchronicznych przez kolejkę Laravel (`POST /api/tasks`,
+`GET /api/tasks/{id}`, ponowienia i backoff) wraz z demonstracją we
+frontendzie — szczegóły w
 [docs/service-communication.md](docs/service-communication.md).
-Komunikacja backendu z usługą Python oraz przetwarzanie zadań
-asynchronicznych są w trakcie realizacji.
 
 Przedstawione funkcjonalności biznesowe oraz inteligentne
 mechanizmy aplikacji opisują docelowe założenia projektu

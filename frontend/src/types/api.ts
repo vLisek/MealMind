@@ -52,3 +52,32 @@ export interface ApiClientError {
 }
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: ApiClientError };
+
+/** Lifecycle states of an asynchronous task run (see backend TaskRun model). */
+export type TaskStatus = 'queued' | 'running' | 'succeeded' | 'failed';
+
+/** `data` payload returned by `POST /api/tasks`. */
+export interface CreateTaskPayload {
+  id: string;
+  status: TaskStatus;
+}
+
+export interface TaskErrorPayload {
+  code: string;
+  message: string;
+}
+
+/** `data` payload returned by `GET /api/tasks/{id}`. */
+export interface TaskPayload {
+  id: string;
+  status: TaskStatus;
+  /** Present only once the task has succeeded; null otherwise. */
+  result: { message: string } | null;
+  /** Present only once the task has failed; null otherwise. */
+  error: TaskErrorPayload | null;
+  attempts: number;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}

@@ -9,6 +9,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
 from app.logging_config import configure_logging
+from app.modules.echo.router import router as echo_router
 
 configure_logging(settings.log_level)
 logger = logging.getLogger(__name__)
@@ -90,6 +91,8 @@ def create_app() -> FastAPI:
             "environment": settings.app_env,
             "version": settings.app_version,
         }
+
+    application.include_router(echo_router)
 
     return application
 

@@ -126,6 +126,14 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
 ```
 
+### Endpoint echo (demo, zadanie #9)
+
+`POST /echo` przyjmuje `{"message": "..."}` (string, 1–1000 znaków, nie
+samą białą przestrzeń) i zwraca `200 {"message": "..."}` z dokładnie tą
+samą treścią, bez modyfikacji. Nie ma efektów ubocznych — bezpieczny do
+ponawiania. Pełny kontrakt i sposób wywołania z Laravel opisano w
+[../docs/service-communication.md](../docs/service-communication.md).
+
 ### Endpoint kontrolny
 
 `GET /health` zwraca status HTTP `200` oraz przykładową odpowiedź JSON:
@@ -163,6 +171,10 @@ ruff format .
 * `app/config.py` — konfiguracja zmiennych środowiskowych (`pydantic-settings`)
 
 * `app/logging_config.py` — konfiguracja logowania zdarzeń
+
+* `app/modules/echo/` — demonstracyjny endpoint `POST /echo` (zadanie #9),
+  wykorzystywany przez `PythonServiceClient` backendu do weryfikacji
+  komunikacji Laravel–Python; bez efektów ubocznych i logiki biznesowej
 
 * `app/modules/meal_planner/` — moduł planowania posiłków i optymalizacji
 

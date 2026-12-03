@@ -5,10 +5,11 @@ a backendem MealMind: format odpowiedzi API, kody błędów, CORS
 oraz zachowanie współdzielonego klienta HTTP. Powstał w ramach
 realizacji zadania #9 (Service Communication).
 
-Komunikacja backendu z usługą Python oraz asynchroniczne
-przetwarzanie zadań opisane w tabeli kodów błędów poniżej
-zostaną zaimplementowane w kolejnym Pull Requeście w ramach
-tego samego zadania.
+Dokument obejmuje również komunikację backendu z usługą
+Python (`PythonServiceClient`) oraz asynchroniczne przetwarzanie
+zadań (kolejka Laravel, `POST /api/tasks`, `GET /api/tasks/{id}`),
+zaimplementowane w ramach drugiego Pull Requestu tego samego
+zadania (#9).
 
 ## Format odpowiedzi API
 
@@ -61,9 +62,14 @@ Dla błędów walidacji (422) odpowiedź zawiera dodatkowo pole
 | 404 | `not_found` | Nieznana trasa lub zasób pod `api/*` | Zaimplementowane |
 | 405 | `method_not_allowed` | Metoda HTTP niedozwolona dla danej trasy | Zaimplementowane |
 | 500 | `internal_error` | Nieoczekiwany błąd serwera | Zaimplementowane |
-| 502 | `upstream_error` | Usługa Python zwróciła błąd | Planowane (PR integrujący usługę Python) |
-| 503 | `upstream_unavailable` | Usługa Python jest niedostępna | Planowane (PR integrujący usługę Python) |
-| 504 | `upstream_timeout` | Przekroczono limit czasu żądania do usługi Python | Planowane (PR integrujący usługę Python) |
+| 502 | `upstream_error` | Usługa Python zwróciła błąd (5xx) lub odpowiedź łamiąca kontrakt (4xx, błędny JSON/kształt) | Zaimplementowane |
+| 503 | `upstream_unavailable` | Usługa Python jest niedostępna (odmowa połączenia, błąd DNS) | Zaimplementowane |
+| 504 | `upstream_timeout` | Przekroczono limit czasu połączenia lub odpowiedzi usługi Python | Zaimplementowane |
+
+Powyższe kody `error.code` są też używane jako `error.code` wewnątrz
+obiektu zadania asynchronicznego (`GET /api/tasks/{id}`) — patrz
+niżej. Status HTTP ma tam jednak zawsze wartość 200, nawet dla
+zadania zakończonego niepowodzeniem; patrz sekcja „Status zadania”.
 
 Logika obsługi błędów jest skonfigurowana w `backend/bootstrap/app.php`
 i obejmuje wyłącznie trasy `api/*` — trasy webowe oraz
@@ -145,3 +151,178 @@ Walidacja kształtu `data` jest opcjonalna i podawana per wywołanie
 wyłącznie do weryfikacji komunikacji frontend–backend (przycisk
 „Sprawdź połączenie z backendem” na stronie głównej). Nie zawiera
 logiki biznesowej.
+
+
+## Usługa Python — demonstracyjny endpoint echo
+
+`POST /echo` (wewnątrz sieci Docker: `http://python-service:8000/echo`,
+nigdy niewystawiane na hosta) przyjmuje `{"message": "..."}` i zwraca
+`200 {"message": "..."}` z dokładnie tą samą treścią — bez modyfikacji,
+obcinania czy normalizacji. Treść musi być stringiem o długości 1–1000
+znaków i nie może składać się wyłącznie z białych znaków. Endpoint nie ma
+efektów ubocznych (niczego nie zapisuje), więc jest bezpieczny do
+dowolnego ponawiania.
+
+## Klient Python (backend/queue-worker)
+
+`backend/app/Services/PythonServiceClient.php` to jedyne miejsce, z którego
+backend i queue-worker wywołują usługę Python. Nigdy nie jest wystawiany
+jako publiczne proxy, a adres docelowy jest stały — wywołujący nie
+przekazuje URL.
+
+Konfiguracja (`backend/config/services.php`, zmienne `PYTHON_SERVICE_URL`
+i `PYTHON_SERVICE_TIMEOUT`):
+
+- `timeout` — łączny czas na połączenie i odpowiedź, domyślnie 5 s,
+  konfigurowalny przez `PYTHON_SERVICE_TIMEOUT`,
+- `connect_timeout` — czas na samo nawiązanie połączenia TCP, na stałe 2 s
+  (celowo niekonfigurowalne: w wewnętrznej sieci Docker wolne połączenie
+  niemal zawsze oznacza niedostępność usługi, a nie potrzebę dłuższego
+  czasu),
+- przekierowania HTTP są wyłączone (`allow_redirects: false`) — adres
+  usługi jest stały, więc przekierowanie mogłoby tylko maskować błędną
+  konfigurację.
+
+Klasyfikacja wyniku wywołania `echo()`:
+
+| Sytuacja | `error.code` | Ponawiane przez job? |
+| --- | --- | --- |
+| Sukces (HTTP 200, poprawny JSON z polem `message`) | — | — |
+| Timeout połączenia lub odpowiedzi | `upstream_timeout` | Tak |
+| Inny brak połączenia (odmowa połączenia, błąd DNS) | `upstream_unavailable` | Tak |
+| HTTP 5xx | `upstream_error` | Tak |
+| HTTP 4xx | `upstream_error` | Nie |
+| Niepoprawny JSON lub brak/zły typ pola `message` | `upstream_error` | Nie |
+
+Laravel opakowuje każdy błąd transportu Guzzle (odmowa połączenia, błąd
+DNS, timeout, przerwany transfer) w ten sam
+`Illuminate\Http\Client\ConnectionException`, tracąc informację o typie
+pierwotnego wyjątku poza `->getPrevious()`. Rozróżnienie timeout/inne
+oparte jest więc o typ wyjątku Guzzle 8
+(`ConnectTimeoutException`/`NetworkTimeoutException`/`ResponseTimeoutException`
+→ timeout), nie o treść komunikatu błędu.
+
+## Zadania asynchroniczne
+
+### Tworzenie zadania — `POST /api/tasks`
+
+Żądanie: `{"message": "Hello"}` (ta sama reguła 1–1000 znaków, bez samej
+białej przestrzeni, co w `/echo`). Odpowiedź `202`:
+
+```json
+{
+  "data": {
+    "id": "0199...-uuid",
+    "status": "queued"
+  }
+}
+```
+
+Zapis rekordu `task_runs` (status `queued`) oraz dispatch
+`App\Jobs\RunEchoTask` (z samym UUID, nie całym modelem) są atomowe —
+wykonywane w jednej transakcji bazodanowej (`DB::transaction()`).
+Kolejka `database` korzysta z tego samego, domyślnego połączenia bazy co
+Eloquent (`config/queue.php`, `connection => null`), więc wpis do
+`task_runs` i wpis do tabeli `jobs` commitują się lub wycofują razem —
+nieudany dispatch (np. awaria sterownika kolejki) powoduje rollback całej
+transakcji i nie zostawia osieroconego rekordu `task_runs`. Pokrywa to
+test `test_a_failed_dispatch_does_not_leave_an_orphaned_task_run`
+(mock fasady `Queue` rzucający wyjątkiem przy `push()`). Python nigdy nie
+jest wywoływany synchronicznie w kontrolerze.
+
+### Status zadania — `GET /api/tasks/{id}`
+
+Zawsze HTTP 200 (również dla zadania zakończonego niepowodzeniem — błąd
+zadania nie jest błędem żądania HTTP):
+
+```json
+{
+  "data": {
+    "id": "0199...-uuid",
+    "status": "succeeded",
+    "result": { "message": "Hello" },
+    "error": null,
+    "attempts": 1,
+    "created_at": "...",
+    "updated_at": "...",
+    "started_at": "...",
+    "finished_at": "..."
+  }
+}
+```
+
+Dla `queued`/`running` pola `result` i `error` są `null`. Dla `failed`
+`result` jest `null`, a `error` to `{"code": "...", "message": "..."}` z
+jednym z kodów `upstream_*`/`internal_error` opisanych wyżej. Nieznane lub
+niepoprawne UUID → `404 not_found`.
+
+### Kolejka, ponowienia i timeouty
+
+`App\Jobs\RunEchoTask` (`database` queue, kontener `queue-worker`,
+`php artisan queue:work`): maksymalnie 3 próby łącznie, odstępy 5 s i
+15 s między próbami, timeout pojedynczej próby 30 s
+(`#[Tries(3)]`/`#[Backoff([5, 15])]`/`#[Timeout(30)]`).
+
+- Kontener uruchamia `queue:work` (proces ciągły), nie `queue:listen`.
+  Mechanizm egzekwujący `#[Timeout(30)]` (sygnał `SIGALRM`) jest
+  rejestrowany wyłącznie wewnątrz pętli `Worker::daemon()`, a więc tylko
+  pod `queue:work`; `queue:listen` uruchamia dla każdego zadania osobny
+  proces `queue:work --once`, który tej pętli nie używa, więc atrybut
+  `#[Timeout(30)]` pod `queue:listen` nigdy by się nie uruchomił (jedynym
+  realnym ograniczeniem byłby zewnętrzny, 60-sekundowy timeout procesu).
+  Zweryfikowano bezpośrednio w źródłach frameworka
+  (`Illuminate\Queue\Worker`, `Illuminate\Queue\Listener`) — szczegóły
+  w `backend/README.md`.
+- Konsekwencja dla developmentu: `queue:work` ładuje aplikację raz przy
+  starcie, więc zmiana kodu w katalogach zamontowanych bind mountami
+  wymaga `docker compose restart queue-worker`.
+- Błąd przejściowy (`upstream_timeout`, `upstream_unavailable`, 5xx) jest
+  ponownie rzucany, dopóki zostały próby — Laravel sam zastosuje backoff;
+  status zadania pozostaje `running` aż do wyczerpania prób.
+- Błąd trwały (4xx, zły kontrakt odpowiedzi) kończy zadanie od razu przez
+  `fail()`, bez zużywania pozostałych prób.
+- Po wyczerpaniu prób lub twardym timeoucie Laravel wywołuje `failed()`,
+  które jako jedyne miejsce zapisuje końcowy stan `failed` — atomową,
+  warunkową aktualizacją SQL (`WHERE status NOT IN (<terminalne>)`), by
+  nie nadpisać rekordu zakończonego przez inne (duplikat/spóźnione)
+  dostarczenie tego samego zadania; to samo dotyczy zapisu stanów
+  `running`/`succeeded` w `handle()`.
+- Twardy timeout zabija cały proces workera (zamierzone zachowanie
+  Laravela) — `failed()` jest wywoływane synchronicznie tylko wtedy, gdy
+  to była ostatnia próba; w pozostałych przypadkach rekord w tabeli
+  `jobs` pozostaje zarezerwowany do upływu `retry_after` (90 s). Stąd
+  `restart: on-failure` dla `queue-worker` w `docker-compose.yaml` —
+  Docker odtwarza kontener automatycznie. Pełny opis w
+  `backend/README.md`.
+- Semantyka kolejki to „co najmniej raz”, nie „dokładnie raz”; `/echo` nie
+  ma efektów ubocznych, więc powtórne wykonanie jest bezpieczne.
+
+### Demonstracja we frontendzie i polling
+
+`frontend/src/hooks/useTaskPolling.ts` prowadzi cykl
+utworzenie → odpytywanie → stan końcowy: po `202` odpytuje
+`GET /api/tasks/{id}` co ok. 1 s (kolejne odpytanie dopiero po zakończeniu
+poprzedniego), aż do `succeeded`/`failed`, przekroczenia limitu 120 s lub
+przerwania przez użytkownika. Limit 120 s jest egzekwowany pojedynczym,
+absolutnym `setTimeout` zaplanowanym raz na początku pollingu — obejmuje
+więc również aktualnie wykonywane żądanie HTTP, nie tylko odstępy między
+odpytaniami; po jego upływie trwające żądanie jest przerywane przez
+`AbortController`. Polling zawsze zatrzymuje się przy odmontowaniu
+komponentu, nowym zadaniu lub stanie końcowym. Formularz na stronie
+głównej (`src/views/HomeView.tsx`, sekcja „Zadanie asynchroniczne
+(demo)”) blokuje ponowne wysłanie w trakcie trwania zadania, pokazuje
+wynik lub bezpieczny komunikat błędu, a przycisk „Przerwij oczekiwanie”
+tylko przerywa polling po stronie frontendu (nie anuluje samego zadania
+w backendzie, które może zostać dokończone przez `queue-worker`).
+
+## Ograniczenia lokalnej implementacji (demo)
+
+- Trasy `POST /api/tasks`/`GET /api/tasks/{id}` nie mają uwierzytelnienia —
+  UUID nie jest mechanizmem autoryzacji i nie powinny być wystawione
+  publicznie bez dodatkowej kontroli dostępu.
+- Brak endpointu ręcznego retry/cancel; nowe żądanie `POST /api/tasks`
+  zawsze tworzy nowe zadanie z nowym UUID.
+- Testy PHPUnit weryfikują zachowanie joba i klasyfikację błędów przez
+  `Http::fake`/kontrolowane wyjątki; nie odtwarzają rzeczywistego
+  harmonogramu backoff kolejki — to zweryfikowano ręcznie (zatrzymanie
+  `python-service` i obserwacja logów `queue-worker`), patrz commit/PR.

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getStatus } from './apiClient';
+import { createTask, getStatus, getTask } from './apiClient';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -275,5 +275,171 @@ describe('apiClient: getStatus', () => {
         status: 500,
       },
     });
+  });
+});
+
+describe('apiClient: createTask', () => {
+  it('sends a POST request with the message in the body', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ data: { id: 'abc-123', status: 'queued' } }, 202));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await createTask('Hello');
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/tasks$/);
+    expect(init.method).toBe('POST');
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+    expect(JSON.parse(init.body as string)).toEqual({ message: 'Hello' });
+  });
+
+  it('returns the queued task id and status on a 202 response', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(jsonResponse({ data: { id: 'abc-123', status: 'queued' } }, 202)),
+    );
+
+    const result = await createTask('Hello');
+
+    expect(result).toEqual({ ok: true, data: { id: 'abc-123', status: 'queued' } });
+  });
+
+  it('classifies a 422 validation error with field details', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        jsonResponse(
+          {
+            error: {
+              code: 'validation_failed',
+              message: 'Dane są nieprawidłowe.',
+              details: { message: ['To pole jest wymagane.'] },
+            },
+          },
+          422,
+        ),
+      ),
+    );
+
+    const result = await createTask('');
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.kind).toBe('api_error');
+      expect(result.error.details).toEqual({ message: ['To pole jest wymagane.'] });
+    }
+  });
+
+  it('classifies a malformed "data" payload as invalid', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(jsonResponse({ data: { id: 'abc-123' } }, 202)),
+    );
+
+    const result = await createTask('Hello');
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.kind).toBe('invalid_response');
+    }
+  });
+});
+
+describe('apiClient: getTask', () => {
+  function taskPayload(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'abc-123',
+      status: 'succeeded',
+      result: { message: 'Hello' },
+      error: null,
+      attempts: 1,
+      created_at: '2026-12-03T12:00:00.000Z',
+      updated_at: '2026-12-03T12:00:01.000Z',
+      started_at: '2026-12-03T12:00:00.500Z',
+      finished_at: '2026-12-03T12:00:01.000Z',
+      ...overrides,
+    };
+  }
+
+  it('sends a GET request to /tasks/{id}', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ data: taskPayload() }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await getTask('abc-123');
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/tasks\/abc-123$/);
+    expect(init.method).toBe('GET');
+  });
+
+  it('returns the full task payload on success', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ data: taskPayload() })));
+
+    const result = await getTask('abc-123');
+
+    expect(result).toEqual({ ok: true, data: taskPayload() });
+  });
+
+  it('accepts a queued task with null result and error', async () => {
+    const payload = taskPayload({
+      status: 'queued',
+      result: null,
+      started_at: null,
+      finished_at: null,
+      attempts: 0,
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ data: payload })));
+
+    const result = await getTask('abc-123');
+
+    expect(result).toEqual({ ok: true, data: payload });
+  });
+
+  it('accepts a failed task with a null result and a populated error', async () => {
+    const payload = taskPayload({
+      status: 'failed',
+      result: null,
+      error: { code: 'upstream_unavailable', message: 'The Python service is unavailable.' },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ data: payload })));
+
+    const result = await getTask('abc-123');
+
+    expect(result).toEqual({ ok: true, data: payload });
+  });
+
+  it('classifies a 404 as an api_error with code not_found', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse({ error: { code: 'not_found', message: 'Nie znaleziono.' } }, 404),
+        ),
+    );
+
+    const result = await getTask('does-not-exist');
+
+    expect(result).toEqual({
+      ok: false,
+      error: { kind: 'api_error', status: 404, code: 'not_found', message: 'Nie znaleziono.' },
+    });
+  });
+
+  it('classifies a task payload with an invalid status as invalid', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(jsonResponse({ data: taskPayload({ status: 'bogus' }) })),
+    );
+
+    const result = await getTask('abc-123');
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.kind).toBe('invalid_response');
+    }
   });
 });
