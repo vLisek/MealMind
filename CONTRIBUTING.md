@@ -171,7 +171,7 @@ Przed wykonaniem merge należy:
   jeśli Pull Request kończy jego realizację.
 - Uwzględnić uwagi zgłoszone podczas code review.
 - Rozwiązać ewentualne konflikty.
-- Po wdrożeniu CI uzyskać pozytywny wynik wszystkich wymaganych
+- Uzyskać pozytywny wynik wszystkich wymaganych
   kontroli automatycznych.
 
 Do integracji zmian wykorzystujemy `Squash and merge`.

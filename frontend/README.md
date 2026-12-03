@@ -36,9 +36,9 @@ docker compose logs -f frontend
 
 Docker Compose przekazuje konfigurację z głównego pliku `.env`.
 
-| Zmienna | Przykładowa wartość |
-| --- | --- |
-| `VITE_APP_NAME` | `MealMind` |
+| Zmienna             | Przykładowa wartość         |
+| ------------------- | --------------------------- |
+| `VITE_APP_NAME`     | `MealMind`                  |
 | `VITE_API_BASE_URL` | `http://localhost:8000/api` |
 
 Zmienne z prefiksem `VITE_` są dostępne w przeglądarce
