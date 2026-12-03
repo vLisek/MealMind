@@ -70,7 +70,7 @@ export function HomeView() {
           </button>
           {isTaskBusy && (
             <button type="button" onClick={task.cancel}>
-              Anuluj
+              Przerwij oczekiwanie
             </button>
           )}
         </form>

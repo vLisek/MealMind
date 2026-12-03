@@ -24,13 +24,21 @@ export type TaskPollingState =
  * (#9): submits a task, then polls its status roughly once a second until it
  * reaches `succeeded`/`failed`, the {@link POLL_TIMEOUT_MS} budget is spent,
  * or the caller cancels. Polling always stops on unmount.
+ *
+ * The {@link POLL_TIMEOUT_MS} budget is enforced by a single absolute
+ * `setTimeout` scheduled once when polling starts, rather than a per-tick
+ * `Date.now()` check: a check made only between ticks would let an
+ * in-flight `GET /api/tasks/{id}` request run past the deadline (e.g. a
+ * slow or hanging request started just before the deadline). The absolute
+ * timer fires at the deadline regardless of what the current tick is
+ * doing and aborts the in-flight request via {@link AbortController}.
  */
 export function useTaskPolling() {
   const [state, setState] = useState<TaskPollingState>({ phase: 'idle' });
 
   const abortRef = useRef<AbortController | null>(null);
   const timeoutIdRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const deadlineRef = useRef<number | null>(null);
+  const deadlineTimeoutIdRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
@@ -41,7 +49,10 @@ export function useTaskPolling() {
       timeoutIdRef.current = null;
     }
 
-    deadlineRef.current = null;
+    if (deadlineTimeoutIdRef.current !== null) {
+      clearTimeout(deadlineTimeoutIdRef.current);
+      deadlineTimeoutIdRef.current = null;
+    }
   }, []);
 
   // Cancel any in-flight request/timer when the component unmounts.
@@ -51,24 +62,22 @@ export function useTaskPolling() {
     (taskId: string) => {
       const controller = new AbortController();
       abortRef.current = controller;
-      deadlineRef.current = Date.now() + POLL_TIMEOUT_MS;
+
+      deadlineTimeoutIdRef.current = setTimeout(() => {
+        stop();
+        setState({ phase: 'timed_out' });
+      }, POLL_TIMEOUT_MS);
 
       const tick = async () => {
         if (controller.signal.aborted) {
           return;
         }
 
-        if (deadlineRef.current !== null && Date.now() >= deadlineRef.current) {
-          stop();
-          setState({ phase: 'timed_out' });
-          return;
-        }
-
         const result = await getTask(taskId, { signal: controller.signal });
 
         if (controller.signal.aborted) {
-          // Unmounted, cancelled, or superseded by a newer poll - either way
-          // this response is stale and must not update state.
+          // Unmounted, cancelled, timed out, or superseded by a newer poll -
+          // either way this response is stale and must not update state.
           return;
         }
 

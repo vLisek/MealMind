@@ -4,14 +4,44 @@ namespace Tests\Feature;
 
 use App\Jobs\RunEchoTask;
 use App\Models\TaskRun;
+use Illuminate\Contracts\Queue\Queue as QueueContract;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Mockery;
 use Tests\TestCase;
 
 class TaskApiTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_a_failed_dispatch_does_not_leave_an_orphaned_task_run(): void
+    {
+        // Simulates the queue's own insert (into `jobs`) failing after the
+        // task_runs row has already been created in the same request - the
+        // transaction wrapping both in TaskController::store() must roll
+        // the task_runs insert back too, rather than leaving a "queued"
+        // row with no corresponding queued job behind.
+        //
+        // The bus dispatcher's queue resolver calls Queue::connection(...)
+        // and requires the result to be an Illuminate\Contracts\Queue\Queue
+        // implementation (it checks `instanceof Queue` before calling
+        // push()) - the facade mock itself (a mock of QueueManager) does
+        // not satisfy that, so connection() must return a separate mock of
+        // the Queue contract for push() to ever be reached.
+        $connection = Mockery::mock(QueueContract::class);
+        $connection->shouldReceive('push')->once()->andThrow(new \RuntimeException('queue unavailable'));
+
+        Queue::shouldReceive('connection')->once()->andReturn($connection);
+
+        $response = $this->postJson('/api/tasks', ['message' => 'Hello']);
+
+        $response->assertStatus(500)
+            ->assertJsonStructure(['error' => ['code', 'message']])
+            ->assertJsonPath('error.code', 'internal_error');
+
+        $this->assertDatabaseCount('task_runs', 0);
+    }
 
     public function test_creating_a_task_validates_the_message(): void
     {

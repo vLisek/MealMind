@@ -110,11 +110,8 @@ docker compose exec backend php artisan config:clear
 ## Queue Worker
 
 Kolejka Laravel działa w osobnym kontenerze `queue-worker`,
-korzystającym z tego samego obrazu co backend.
-
-W środowisku deweloperskim wykorzystywane jest polecenie
-`php artisan queue:listen`, umożliwiające korzystanie
-z aktualnego kodu podczas wykonywania kolejnych zadań.
+korzystającym z tego samego obrazu co backend, z poleceniem
+`php artisan queue:work` (ciągły proces, nie `queue:listen`).
 
 ```bash
 docker compose logs -f queue-worker
@@ -122,10 +119,58 @@ docker compose logs -f queue-worker
 
 Jedynym zadaniem kolejkowanym obecnie jest `App\Jobs\RunEchoTask`
 (demonstracyjne zadanie `/echo`, zadanie #9): maksymalnie 3 próby,
-odstępy 5 s i 15 s, timeout pojedynczej próby 30 s. Domyślny timeout
-procesu `queue:listen` (60 s) pozostaje większy niż timeout
-pojedynczej próby joba — zmiana na `queue:work` lub obniżenie tego
-limitu wymaga uzgodnienia z zespołem.
+odstępy 5 s i 15 s, timeout pojedynczej próby 30 s
+(`#[Tries(3)]`/`#[Backoff([5, 15])]`/`#[Timeout(30)]`).
+
+### Dlaczego `queue:work`, a nie `queue:listen`
+
+Atrybut `#[Timeout(30)]` jest egzekwowany wyłącznie przez mechanizm
+oparty na sygnale `SIGALRM`, rejestrowany jedynie w pętli
+`Worker::daemon()` — czyli tylko podczas ciągłej pracy `queue:work`.
+`queue:listen` uruchamia dla każdego zadania osobny, świeży proces
+potomny `queue:work --once`, który tej pętli (i rejestracji
+`SIGALRM`) nigdy nie używa — w efekcie `#[Timeout(30)]` pod
+`queue:listen` **nigdy by się nie uruchomił**, a jedynym realnym
+ograniczeniem czasu byłby zewnętrzny, 60-sekundowy timeout procesu
+Symfony, który zabija proces bez wywołania `failed()` joba. Zweryfikowano
+to bezpośrednio w źródłach frameworka
+(`vendor/laravel/framework/src/Illuminate/Queue/Worker.php`,
+`Illuminate/Queue/Listener.php`) — `registerTimeoutHandler()` jest
+wywoływane tylko wewnątrz `daemon()`, nigdy wewnątrz `runNextJob()`.
+
+### Konsekwencje `queue:work` dla developmentu
+
+`queue:work` to długo żyjący proces, który ładuje aplikację raz przy
+starcie — w przeciwieństwie do `queue:listen`, które za każdym
+zadaniem uruchamiało świeży proces i tym samym zawsze widziało
+aktualny kod. Zmiana kodu w katalogach zamontowanych bind mountami
+(`app`, `config`, `database`, `routes`) wymaga więc teraz ręcznego
+restartu kontenera workera:
+
+```bash
+docker compose restart queue-worker
+```
+
+### Zachowanie po twardym timeoucie (`#[Timeout(30)]`)
+
+Po przekroczeniu 30 s pojedynczej próby, handler `SIGALRM`:
+
+1. Jeśli to była ostatnia dozwolona próba (3/3) — synchronicznie
+   wywołuje `failed()` joba (nasz `RunEchoTask::failed()` zapisuje
+   `status=failed`, `error.code=upstream_timeout`) zanim proces
+   zostanie zabity.
+2. Jeśli próby jeszcze zostały — rekord w tabeli `jobs` pozostaje
+   oznaczony jako zarezerwowany (`reserved_at`), bez wywołania
+   `failed()`.
+3. W obu przypadkach cały proces workera jest następnie ubijany
+   (`exit`/`SIGKILL`) — to zamierzone zachowanie Laravela, nie błąd.
+   Stąd `restart: on-failure` dla `queue-worker` w
+   `docker-compose.yaml`: Docker automatycznie podnosi kontener
+   z powrotem.
+4. Dla przypadku (2): zadanie stanie się ponownie dostępne do
+   przetworzenia dopiero po upływie `retry_after` (90 s, bez zmian) —
+   `App\Jobs\RunEchoTask::handle()` bezpiecznie wznawia pracę nad
+   rekordem w statusie `running` (nie traktuje go jako terminalnego).
 
 ## Usługa Python i zadania asynchroniczne
 

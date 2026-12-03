@@ -138,4 +138,71 @@ describe('useTaskPolling', () => {
 
     expect(result.current.state).toEqual({ phase: 'idle' });
   });
+
+  it('transitions to timed_out once the 120s polling budget is spent on a task that never finishes', async () => {
+    vi.useFakeTimers();
+
+    vi.mocked(apiClient.createTask).mockResolvedValue({
+      ok: true,
+      data: { id: 'abc-123', status: 'queued' },
+    });
+    vi.mocked(apiClient.getTask).mockResolvedValue({
+      ok: true,
+      data: {
+        id: 'abc-123',
+        status: 'running',
+        result: null,
+        error: null,
+        attempts: 1,
+        created_at: '2026-12-03T12:00:00.000Z',
+        updated_at: '2026-12-03T12:00:01.000Z',
+        started_at: '2026-12-03T12:00:00.500Z',
+        finished_at: null,
+      },
+    });
+
+    const { result } = renderHook(() => useTaskPolling());
+
+    await act(async () => {
+      await result.current.start('Hello');
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+
+    expect(result.current.state).toEqual({ phase: 'timed_out' });
+  });
+
+  it('aborts the in-flight request when the polling deadline is reached mid-request', async () => {
+    vi.useFakeTimers();
+
+    vi.mocked(apiClient.createTask).mockResolvedValue({
+      ok: true,
+      data: { id: 'abc-123', status: 'queued' },
+    });
+
+    let capturedSignal: AbortSignal | undefined;
+    vi.mocked(apiClient.getTask).mockImplementation((_id, options) => {
+      capturedSignal = options?.signal;
+      // Simulate a request that hangs past the polling deadline: it never
+      // resolves on its own, so only aborting it unblocks the hook.
+      return new Promise(() => {});
+    });
+
+    const { result } = renderHook(() => useTaskPolling());
+
+    await act(async () => {
+      await result.current.start('Hello');
+    });
+
+    expect(capturedSignal?.aborted).toBe(false);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(result.current.state).toEqual({ phase: 'timed_out' });
+  });
 });

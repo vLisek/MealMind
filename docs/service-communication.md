@@ -218,9 +218,17 @@ białej przestrzeni, co w `/echo`). Odpowiedź `202`:
 }
 ```
 
-Zapisuje rekord `task_runs` ze statusem `queued` i dopiero po zatwierdzeniu
-zapisu dispatchuje `App\Jobs\RunEchoTask` z samym UUID (nie całym
-modelem). Python nigdy nie jest wywoływany synchronicznie w kontrolerze.
+Zapis rekordu `task_runs` (status `queued`) oraz dispatch
+`App\Jobs\RunEchoTask` (z samym UUID, nie całym modelem) są atomowe —
+wykonywane w jednej transakcji bazodanowej (`DB::transaction()`).
+Kolejka `database` korzysta z tego samego, domyślnego połączenia bazy co
+Eloquent (`config/queue.php`, `connection => null`), więc wpis do
+`task_runs` i wpis do tabeli `jobs` commitują się lub wycofują razem —
+nieudany dispatch (np. awaria sterownika kolejki) powoduje rollback całej
+transakcji i nie zostawia osieroconego rekordu `task_runs`. Pokrywa to
+test `test_a_failed_dispatch_does_not_leave_an_orphaned_task_run`
+(mock fasady `Queue` rzucający wyjątkiem przy `push()`). Python nigdy nie
+jest wywoływany synchronicznie w kontrolerze.
 
 ### Status zadania — `GET /api/tasks/{id}`
 
@@ -251,19 +259,41 @@ niepoprawne UUID → `404 not_found`.
 ### Kolejka, ponowienia i timeouty
 
 `App\Jobs\RunEchoTask` (`database` queue, kontener `queue-worker`,
-`php artisan queue:listen`): maksymalnie 3 próby łącznie, odstępy 5 s i
+`php artisan queue:work`): maksymalnie 3 próby łącznie, odstępy 5 s i
 15 s między próbami, timeout pojedynczej próby 30 s
 (`#[Tries(3)]`/`#[Backoff([5, 15])]`/`#[Timeout(30)]`).
 
+- Kontener uruchamia `queue:work` (proces ciągły), nie `queue:listen`.
+  Mechanizm egzekwujący `#[Timeout(30)]` (sygnał `SIGALRM`) jest
+  rejestrowany wyłącznie wewnątrz pętli `Worker::daemon()`, a więc tylko
+  pod `queue:work`; `queue:listen` uruchamia dla każdego zadania osobny
+  proces `queue:work --once`, który tej pętli nie używa, więc atrybut
+  `#[Timeout(30)]` pod `queue:listen` nigdy by się nie uruchomił (jedynym
+  realnym ograniczeniem byłby zewnętrzny, 60-sekundowy timeout procesu).
+  Zweryfikowano bezpośrednio w źródłach frameworka
+  (`Illuminate\Queue\Worker`, `Illuminate\Queue\Listener`) — szczegóły
+  w `backend/README.md`.
+- Konsekwencja dla developmentu: `queue:work` ładuje aplikację raz przy
+  starcie, więc zmiana kodu w katalogach zamontowanych bind mountami
+  wymaga `docker compose restart queue-worker`.
 - Błąd przejściowy (`upstream_timeout`, `upstream_unavailable`, 5xx) jest
   ponownie rzucany, dopóki zostały próby — Laravel sam zastosuje backoff;
   status zadania pozostaje `running` aż do wyczerpania prób.
 - Błąd trwały (4xx, zły kontrakt odpowiedzi) kończy zadanie od razu przez
   `fail()`, bez zużywania pozostałych prób.
 - Po wyczerpaniu prób lub twardym timeoucie Laravel wywołuje `failed()`,
-  które jako jedyne miejsce zapisuje końcowy stan `failed` — warunkowo, by
+  które jako jedyne miejsce zapisuje końcowy stan `failed` — atomową,
+  warunkową aktualizacją SQL (`WHERE status NOT IN (<terminalne>)`), by
   nie nadpisać rekordu zakończonego przez inne (duplikat/spóźnione)
-  dostarczenie tego samego zadania.
+  dostarczenie tego samego zadania; to samo dotyczy zapisu stanów
+  `running`/`succeeded` w `handle()`.
+- Twardy timeout zabija cały proces workera (zamierzone zachowanie
+  Laravela) — `failed()` jest wywoływane synchronicznie tylko wtedy, gdy
+  to była ostatnia próba; w pozostałych przypadkach rekord w tabeli
+  `jobs` pozostaje zarezerwowany do upływu `retry_after` (90 s). Stąd
+  `restart: on-failure` dla `queue-worker` w `docker-compose.yaml` —
+  Docker odtwarza kontener automatycznie. Pełny opis w
+  `backend/README.md`.
 - Semantyka kolejki to „co najmniej raz”, nie „dokładnie raz”; `/echo` nie
   ma efektów ubocznych, więc powtórne wykonanie jest bezpieczne.
 
@@ -273,21 +303,23 @@ niepoprawne UUID → `404 not_found`.
 utworzenie → odpytywanie → stan końcowy: po `202` odpytuje
 `GET /api/tasks/{id}` co ok. 1 s (kolejne odpytanie dopiero po zakończeniu
 poprzedniego), aż do `succeeded`/`failed`, przekroczenia limitu 120 s lub
-anulowania. Polling zawsze zatrzymuje się przy odmontowaniu komponentu,
-nowym zadaniu lub stanie końcowym; używa `AbortController` do anulowania
-żądania w locie. Formularz na stronie głównej (`src/views/HomeView.tsx`,
-sekcja „Zadanie asynchroniczne (demo)”) blokuje ponowne wysłanie w trakcie
-trwania zadania i pokazuje wynik lub bezpieczny komunikat błędu.
+przerwania przez użytkownika. Limit 120 s jest egzekwowany pojedynczym,
+absolutnym `setTimeout` zaplanowanym raz na początku pollingu — obejmuje
+więc również aktualnie wykonywane żądanie HTTP, nie tylko odstępy między
+odpytaniami; po jego upływie trwające żądanie jest przerywane przez
+`AbortController`. Polling zawsze zatrzymuje się przy odmontowaniu
+komponentu, nowym zadaniu lub stanie końcowym. Formularz na stronie
+głównej (`src/views/HomeView.tsx`, sekcja „Zadanie asynchroniczne
+(demo)”) blokuje ponowne wysłanie w trakcie trwania zadania, pokazuje
+wynik lub bezpieczny komunikat błędu, a przycisk „Przerwij oczekiwanie”
+tylko przerywa polling po stronie frontendu (nie anuluje samego zadania
+w backendzie, które może zostać dokończone przez `queue-worker`).
 
 ## Ograniczenia lokalnej implementacji (demo)
 
 - Trasy `POST /api/tasks`/`GET /api/tasks/{id}` nie mają uwierzytelnienia —
   UUID nie jest mechanizmem autoryzacji i nie powinny być wystawione
   publicznie bez dodatkowej kontroli dostępu.
-- Między zatwierdzeniem zapisu `task_runs` a dispatchem joba istnieje małe
-  okno, w którym awaria procesu zostawiłaby rekord w stanie `queued` bez
-  zakolejkowanego zadania — zaakceptowane ograniczenie demo, bez
-  dodatkowego mechanizmu typu outbox.
 - Brak endpointu ręcznego retry/cancel; nowe żądanie `POST /api/tasks`
   zawsze tworzy nowe zadanie z nowym UUID.
 - Testy PHPUnit weryfikują zachowanie joba i klasyfikację błędów przez

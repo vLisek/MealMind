@@ -125,7 +125,20 @@ services:
 
   queue-worker:
     <<: *laravel
-    command: ["php", "artisan", "queue:listen"]
+    # queue:work (continuous worker loop), not queue:listen: only
+    # Worker::daemon() registers the SIGALRM-based handler that enforces a
+    # job's own #[Timeout(...)] attribute. queue:listen runs "queue:work
+    # --once" as a fresh child process per job, which never registers that
+    # handler, so RunEchoTask's #[Timeout(30)] would silently never fire.
+    # Trade-off: queue:work is a long-running process that boots the app
+    # once, so code changes in bind-mounted directories now require
+    # `docker compose restart queue-worker` - see backend/README.md.
+    command: ["php", "artisan", "queue:work"]
+    # On a hard timeout, Laravel's own signal handler kills the entire
+    # worker process by design (see backend/README.md) - restart: on
+    # failure to have Docker bring it straight back up rather than leaving
+    # the queue unattended.
+    restart: on-failure
 
 networks:
   mealmind:

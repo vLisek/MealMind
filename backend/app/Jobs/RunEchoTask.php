@@ -25,6 +25,25 @@ use Throwable;
  * from the upstream call) fails the task immediately via $this->fail()
  * instead of burning the remaining attempts on a call that would only fail
  * the same way again.
+ *
+ * `#[Timeout(30)]` is only enforced when the queue worker runs the
+ * continuous `queue:work` loop (`Worker::daemon()`): that is the only code
+ * path that registers the SIGALRM-based timeout handler reading this job's
+ * own timeout. `queue:work --once` (what `queue:listen` runs per job
+ * internally) never registers it, so the attribute would silently do
+ * nothing there - see `docker-compose.yaml` (`queue-worker` service) and
+ * `backend/README.md` ("Queue Worker") for how the worker is configured
+ * and what happens when the hard timeout actually fires.
+ *
+ * Every write to this row that can resolve it (the queued->running
+ * transition, the succeeded result, and {@see failed()}) is a single
+ * conditional SQL UPDATE guarded by `WHERE status NOT IN (<terminal>)`,
+ * never a read-modify-write of an Eloquent instance. That makes each write
+ * atomic against a concurrent/duplicate delivery of the same task run: the
+ * database - not a PHP-level check-then-save - decides whether the row is
+ * still open to update, so there is no window in which two deliveries could
+ * both pass a terminal-state check and then race to overwrite each other's
+ * result.
  */
 #[Tries(3)]
 #[Backoff([5, 15])]
@@ -49,11 +68,19 @@ class RunEchoTask implements ShouldQueue
             return;
         }
 
-        $taskRun->forceFill([
-            'status' => TaskRun::STATUS_RUNNING,
-            'started_at' => $taskRun->started_at ?? now(),
-            'attempts' => $this->attempts(),
-        ])->save();
+        $movedToRunning = TaskRun::whereKey($this->taskRunId)
+            ->whereNotIn('status', TaskRun::TERMINAL_STATUSES)
+            ->update([
+                'status' => TaskRun::STATUS_RUNNING,
+                'attempts' => $this->attempts(),
+                'started_at' => $taskRun->started_at ?? now(),
+            ]);
+
+        if ($movedToRunning === 0) {
+            // Resolved by a concurrent/duplicate delivery between the
+            // find() above and this conditional update.
+            return;
+        }
 
         try {
             $echoed = $client->echo($taskRun->payload['message'] ?? '');
@@ -73,45 +100,45 @@ class RunEchoTask implements ShouldQueue
             throw $e;
         }
 
-        // Re-check before writing the terminal state: a duplicate delivery
-        // of this same attempt could have already resolved this run.
-        if ($taskRun->fresh()?->isTerminal()) {
-            return;
-        }
-
-        $taskRun->forceFill([
-            'status' => TaskRun::STATUS_SUCCEEDED,
-            'result' => ['message' => $echoed],
-            'finished_at' => now(),
-        ])->save();
+        // Conditional update, not a read-modify-write: a duplicate delivery
+        // of this same attempt (or a failed() call from another delivery)
+        // could have already resolved this run since the check above.
+        TaskRun::whereKey($this->taskRunId)
+            ->whereNotIn('status', TaskRun::TERMINAL_STATUSES)
+            ->update([
+                'status' => TaskRun::STATUS_SUCCEEDED,
+                // Bypassing the model's `array` cast (it only applies when
+                // writing through an Eloquent instance's save()), so the
+                // JSON encoding has to happen explicitly here.
+                'result' => json_encode(['message' => $echoed]),
+                'finished_at' => now(),
+            ]);
     }
 
     /**
      * Called by the queue worker once retries are exhausted or the job is
      * killed for exceeding #[Timeout(30)], and directly by handle() above
      * for a non-retryable failure. The single place that writes the
-     * "failed" terminal state, so it never overwrites a run that some
-     * other delivery has already resolved.
+     * "failed" terminal state - the conditional UPDATE below is a no-op
+     * (0 rows affected) if the row is already gone or already terminal,
+     * so it never overwrites a run that some other delivery has already
+     * resolved.
      */
     public function failed(?Throwable $exception): void
     {
-        $taskRun = TaskRun::find($this->taskRunId);
-
-        if ($taskRun === null || $taskRun->isTerminal()) {
-            return;
-        }
-
         [$errorCode, $errorMessage] = match (true) {
             $exception instanceof PythonServiceException => [$exception->errorCode, $exception->getMessage()],
             $exception instanceof TimeoutExceededException => ['upstream_timeout', 'The task did not finish within the allotted time.'],
             default => ['upstream_error', 'The task failed unexpectedly.'],
         };
 
-        $taskRun->forceFill([
-            'status' => TaskRun::STATUS_FAILED,
-            'error_code' => $errorCode,
-            'error_message' => $errorMessage,
-            'finished_at' => now(),
-        ])->save();
+        TaskRun::whereKey($this->taskRunId)
+            ->whereNotIn('status', TaskRun::TERMINAL_STATUSES)
+            ->update([
+                'status' => TaskRun::STATUS_FAILED,
+                'error_code' => $errorCode,
+                'error_message' => $errorMessage,
+                'finished_at' => now(),
+            ]);
     }
 }
