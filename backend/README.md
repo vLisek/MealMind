@@ -95,11 +95,15 @@ uwierzytelniania i autoryzacji (stan docelowy M02) —
 [docs/security-contract.md](../docs/security-contract.md).
 
 Konta deweloperskie (administrator i zwykły użytkownik) tworzy wyłącznie
-jawnie uruchamiany seeder, tylko w środowisku `local`, z hasłem
-z `DEV_SEED_PASSWORD` w lokalnym `.env`:
+jawnie uruchamiany seeder, tylko w środowisku `local`. Kontener nie czyta
+`backend/.env` z hosta, więc hasło przekazujemy z sesji PowerShella
+(`-e DEV_SEED_PASSWORD` kopiuje zmienną z hosta bez wpisywania wartości
+w poleceniu). Szczegóły: [docs/core-data-model.md](../docs/core-data-model.md#uruchomienie-w-dockerze).
 
-```bash
-docker compose exec backend php artisan db:seed --class=DevelopmentUserSeeder
+```powershell
+$env:DEV_SEED_PASSWORD = Read-Host "Hasło kont deweloperskich"
+docker compose exec -e DEV_SEED_PASSWORD backend php artisan db:seed --class=DevelopmentUserSeeder
+Remove-Item Env:DEV_SEED_PASSWORD
 ```
 
 ## Testy i jakość kodu

@@ -18,7 +18,7 @@ use Illuminate\Notifications\Notifiable;
  * wyłącznie jawnie w kodzie serwerowym (np. forceFill / stany fabryki).
  */
 #[Fillable(['name', 'email', 'password'])]
-#[Hidden(['password', 'remember_token'])]
+#[Hidden(['password', 'remember_token', 'auth_version'])]
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
@@ -50,15 +50,24 @@ class User extends Authenticatable
     }
 
     /**
-     * Adres e-mail jest normalizowany: bez otaczających białych znaków, małe litery.
+     * Adres e-mail jest normalizowany: bez otaczających białych znaków
+     * (także Unicode), małe litery. Obsługiwany format po normalizacji to
+     * ASCII bez białych znaków — resztę odrzuca ograniczenie CHECK w bazie.
      */
     protected function email(): Attribute
     {
         return Attribute::make(
             set: fn (?string $value): ?string => $value === null
                 ? null
-                : mb_strtolower(trim($value)),
+                : static::normalizeEmail($value),
         );
+    }
+
+    public static function normalizeEmail(string $email): string
+    {
+        $trimmed = preg_replace('/^[\p{Z}\s\p{Cc}\p{Cf}]+|[\p{Z}\s\p{Cc}\p{Cf}]+$/u', '', $email) ?? trim($email);
+
+        return mb_strtolower($trimmed);
     }
 
     /**

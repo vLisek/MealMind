@@ -10,9 +10,6 @@ bezpieczeństwa dla M02 (Core & Security). Model danych opisuje
 > (JWT, sesje, CSRF, TOTP, reset hasła, Policies) jest zaimplementowane
 > w kolejnych Issues. Znacznik **[M01]** oznacza zachowanie istniejące,
 > **[#N]** — zachowanie, które wprowadzi Issue o tym numerze.
-> Pozycje oznaczone **(propozycja)** uzupełniają kontrakt szczegółami,
-> których zatwierdzona specyfikacja nie rozstrzyga — wymagają potwierdzenia
-> przez zespół w odpowiednim Issue.
 
 ## Spis treści
 
@@ -26,7 +23,8 @@ bezpieczeństwa dla M02 (Core & Security). Model danych opisuje
 8. [TOTP (#26)](#totp-26)
 9. [Kontrakt REST API](#kontrakt-rest-api)
 10. [Katalog kodów błędów](#katalog-kodów-błędów)
-11. [Standardy bezpieczeństwa](#standardy-bezpieczeństwa)
+11. [Rate limiting](#rate-limiting)
+12. [Standardy bezpieczeństwa](#standardy-bezpieczeństwa)
 
 ## Zakres i podział Issues
 
@@ -102,10 +100,15 @@ unikalny zapewnia **maksymalnie jeden niewykorzystany token na sesję**
 - Preferowany algorytm: **Argon2id**, po sprawdzeniu kompatybilności i z
   zachowaniem obsługi istniejących hashy (decyzja i konfiguracja w #23).
 - **Stan obecny [M01/#22]:** model `User` rzutuje `password` na `hashed`
-  (domyślny sterownik Laravela — bcrypt). Konfiguracja `BCRYPT_ROUNDS`
-  w `.env` / `phpunit.xml` nie ma obecnie efektu, ponieważ w repozytorium
-  nie ma `config/hashing.php`; obowiązuje domyślne 12 rund. Temat do
-  uwzględnienia w #23 przy wyborze Argon2id.
+  (domyślny sterownik Laravela — bcrypt). Aplikacja nie ma własnego
+  `config/hashing.php`, ale Laravel 13 dostarcza domyślną konfigurację
+  hashowania na poziomie frameworka
+  (`vendor/laravel/framework/config/hashing.php`), która jest scalana z
+  konfiguracją aplikacji. Dlatego `BCRYPT_ROUNDS` **działa**: domyślnie
+  12 rund, a `phpunit.xml` ustawia `BCRYPT_ROUNDS=4` dla testów
+  (zweryfikowane: `config('hashing.bcrypt.rounds')` zwraca 12, a po
+  `BCRYPT_ROUNDS=4` — 4). Sterownik można zmienić zmienną `HASH_DRIVER`
+  (`argon2id`); wybór i parametry Argon2id to zakres #23.
 
 ## Frontend, cookies i CSRF (#23 / #29)
 
@@ -266,14 +269,32 @@ Skrót „CSRF” oznacza wymóg kontroli `Origin` + `Content-Type: application/
 endpointów: 404 `not_found`, 405 `method_not_allowed`, 429
 `too_many_requests`, 500 `internal_error`.
 
+#### Bezpieczna reprezentacja użytkownika
+
+Każda odpowiedź zawierająca użytkownika używa jawnego API Resource z polami:
+
+| Pole | Typ | Uwagi |
+| --- | --- | --- |
+| `id` | integer | |
+| `name` | string | |
+| `email` | string | znormalizowany |
+| `role` | string | `user` lub `admin` |
+| `two_factor_enabled` | boolean | `true`, gdy TOTP jest aktywne (potwierdzone) |
+
+Reprezentacja **nigdy** nie zawiera `password`, `remember_token`,
+`auth_version`, sekretów TOTP, kodów odzyskiwania ani żadnych tokenów.
+
 #### `POST /api/auth/register` (#23)
 
 - **Auth:** brak. **CSRF:** nie (nie używa refresh cookie).
-- **Wejście:** `name`, `email`, `password` (15–128 znaków). *(propozycja:
-  bez `password_confirmation` — potwierdzenie jest po stronie UI)*
+- **Wejście:** `name`, `email`, `password` (15–128 znaków),
+  `password_confirmation` (musi być identyczne z `password`).
+  Adres `email` jest normalizowany i musi mieć obsługiwany format
+  (ASCII, patrz [core-data-model.md](core-data-model.md#normalizacja-adresów-e-mail)).
 - **Efekt:** utworzenie użytkownika (`role = user`) **i** pustego profilu
   w jednej transakcji. **Bez logowania.**
-- **Sukces:** `201` `{"data": {"user": {...}}}` *(propozycja: 201)*.
+- **Sukces:** **`201 Created`** `{"data": {"user": {...}}}` (bezpieczna
+  reprezentacja użytkownika, patrz niżej).
 - **Błędy:** `422 validation_failed` (m.in. zajęty e-mail — komunikat nie
   powinien ułatwiać enumeracji kont; decyzja szczegółowa w #23),
   `429`.
@@ -292,7 +313,13 @@ endpointów: 404 `not_found`, 405 `method_not_allowed`, 429
     "token_type": "Bearer",
     "expires_in": 900,
     "session_expires_at": "2026-12-12T10:00:00Z",
-    "user": { "id": 1, "name": "…", "email": "…", "role": "user" }
+    "user": {
+      "id": 1,
+      "name": "…",
+      "email": "…",
+      "role": "user",
+      "two_factor_enabled": false
+    }
   }
 }
 ```
@@ -326,7 +353,7 @@ endpointów: 404 `not_found`, 405 `method_not_allowed`, 429
 #### `GET /api/auth/me` (#23)
 
 - **Auth:** Bearer. **Sukces — `200`:** `{"data": {"user": {...}}}`
-  (bezpieczna reprezentacja: bez `password`, `remember_token`, `auth_version`).
+  (bezpieczna reprezentacja użytkownika, patrz niżej).
 - **Błędy:** `401` (`unauthenticated`, `invalid_token`, `token_expired`,
   `session_revoked`, `session_expired`).
 
@@ -339,16 +366,21 @@ endpointów: 404 `not_found`, 405 `method_not_allowed`, 429
 
 #### `POST /api/auth/reset-password` (#25)
 
-- **Auth:** brak. **Wejście:** `email`, `token`, `password` (15–128 znaków).
+- **Auth:** brak. **Wejście:** `email`, `token`, `password` (15–128 znaków),
+  `password_confirmation` (musi być identyczne z `password`).
 - **Sukces — `200`:** `{"data": {"success": true}}`; sesje unieważnione,
   `auth_version` zwiększone, brak logowania.
 - **Błędy:** `422 invalid_reset_token`, `422 validation_failed`, `429`.
 
 #### `POST /api/auth/2fa/setup` (#26)
 
-- **Auth:** Bearer. **Sukces — `200`:** sekret/URI `otpauth` i kod QR
-  generowany lokalnie; konfiguracja wygasa po 10 minutach.
-- **Błędy:** `401`, `409 two_factor_already_enabled`, `429`.
+- **Auth:** Bearer + **aktualne hasło**. **Wejście:** `current_password`.
+- **Sukces — `200`:** sekret/URI `otpauth` i kod QR generowany lokalnie;
+  konfiguracja wygasa po 10 minutach.
+- **Błędy:** `401 invalid_credentials` (błędne aktualne hasło; to nie jest
+  utrata sesji — klient rozróżnia ten przypadek po `error.code`), `401`
+  (brak/nieważny token), `409 two_factor_already_enabled`,
+  `422 validation_failed`, `429`.
 
 #### `POST /api/auth/2fa/confirm` (#26)
 
@@ -369,24 +401,59 @@ endpointów: 404 `not_found`, 405 `method_not_allowed`, 429
 
 #### `DELETE /api/auth/2fa` (#26)
 
-- **Auth:** Bearer + ponowne potwierdzenie tożsamości *(propozycja: `password`
-  i `code` w treści)*. **Sukces — `200`** `{"data": {"success": true}}`;
-  `auth_version` zwiększone.
-- **Błędy:** `401`, `422`, `429`.
+- **Auth:** Bearer + ponowne potwierdzenie tożsamości: **aktualne hasło
+  oraz kod TOTP albo kod odzyskiwania**.
+- **Wejście (JSON w treści `DELETE`):** `current_password` oraz dokładnie
+  jedno z: `code` (6 cyfr TOTP) albo `recovery_code`.
+- **Sukces — `200`** `{"data": {"success": true}}`; `auth_version`
+  zwiększone (wcześniejsze sesje unieważnione).
+- **Błędy:** `401 invalid_credentials` (błędne hasło),
+  `401 invalid_two_factor_code`, `401` (brak/nieważny token),
+  `422 validation_failed`, `429`.
 
 #### `POST /api/auth/2fa/recovery-codes` (#26)
 
-- **Auth:** Bearer + ponowne potwierdzenie tożsamości. **Sukces — `200`:**
-  nowy komplet 10 kodów (poprzednie przestają działać).
-- **Błędy:** `401`, `422`, `429`.
+- **Auth:** Bearer + ponowne potwierdzenie tożsamości: **aktualne hasło
+  oraz kod TOTP albo kod odzyskiwania**.
+- **Wejście:** `current_password` oraz dokładnie jedno z: `code`
+  albo `recovery_code`.
+- **Sukces — `200`:** nowy komplet 10 kodów (poprzednie przestają działać),
+  pokazany jednorazowo.
+- **Błędy:** `401 invalid_credentials`, `401 invalid_two_factor_code`,
+  `401` (brak/nieważny token), `422 validation_failed`, `429`.
 
 #### `GET /api/profile`, `PATCH /api/profile` (#30)
 
 - **Auth:** Bearer; zawsze profil uwierzytelnionego użytkownika
   (brak identyfikatora w URL → brak dostępu do cudzych profili).
-- `PATCH` zmienia wyłącznie pola preferencji/celów z `user_profiles`;
-  **nie** zmienia `role`, `auth_version`, `email` ani `password`.
-- Walidacja domenowa i słowniki — zakres #30.
+- **Odpowiedź `200` (GET i PATCH):**
+  `{"data": {"user": {...}, "profile": {...}}}` — `user` to bezpieczna
+  reprezentacja użytkownika, `profile` zawiera pola z `user_profiles`
+  (bez `user_id`).
+- **Pola możliwe do zmiany przez `PATCH`:** `name` oraz pola profilu:
+  `diet_type`, `allergies`, `intolerances`, `food_preferences`,
+  `food_restrictions`, `nutrition_goal`, `daily_calorie_target`,
+  `protein_target_g`, `carbohydrate_target_g`, `fat_target_g`.
+- **Pola niezmienialne:** `PATCH` **nie** zmienia `email`, `password`,
+  `role`, `auth_version` ani `user_id`. Przesłanie któregokolwiek z nich
+  (lub innego nieznanego pola) → `422 validation_failed` — pola nie są
+  po cichu ignorowane. Zmiana adresu e-mail wymaga osobnego, bezpiecznego
+  mechanizmu (poza M02).
+- **Semantyka `PATCH` (częściowa aktualizacja):**
+
+| Wartość w żądaniu | Znaczenie |
+| --- | --- |
+| pole pominięte | bez zmian |
+| pole z wartością | ustawienie wartości (po walidacji) |
+| `null` dla pola nullable (`diet_type`, `nutrition_goal`, `daily_calorie_target`, `protein_target_g`, `carbohydrate_target_g`, `fat_target_g`) | **wyczyszczenie** wartości (`NULL` w bazie) |
+| `null` dla `name` lub kolekcji (`allergies`, `intolerances`, `food_preferences`, `food_restrictions`) | `422 validation_failed` (pole nie może być `null`) |
+| `[]` dla kolekcji | **wyczyszczenie** kolekcji (pusta tablica) |
+| `{}` (brak pól) | operacja bez zmian, `200` z aktualnym stanem |
+
+  `name` nie może być pustym ciągiem. Kolekcje muszą być tablicami
+  (nie obiektami); `daily_calorie_target` > 0, cele makroskładników ≥ 0
+  (zgodnie z ograniczeniami w bazie).
+- Walidacja domenowa (słowniki wartości, limity) i implementacja — zakres #30.
 
 #### Zadania (`/api/tasks`) po #24
 
@@ -428,6 +495,38 @@ Aktualny stan implementacji obsługi błędów (kody 401, 403, 429 nie są jeszc
 mapowane na format `{"error": …}`) opisuje
 [service-communication.md](service-communication.md#kody-błędów);
 rozszerzenie `backend/bootstrap/app.php` jest częścią #23/#24.
+
+## Rate limiting
+
+Limity są **centralnie konfigurowalne** (jedno miejsce konfiguracji
+w #23; wartości nie są „zaszyte” w trasach). Przekroczenie limitu daje
+`429 too_many_requests` z nagłówkiem `Retry-After`. Poniższe wartości są
+**początkowymi ustawieniami** i można je zmieniać konfiguracją bez zmiany
+kodu.
+
+| Grupa | Endpointy | Klucz limitu | Limit początkowy |
+| --- | --- | --- | --- |
+| Logowanie | `POST /api/auth/login` | e-mail + IP | 5 / minutę |
+| Logowanie (IP) | `POST /api/auth/login` | IP | 20 / minutę |
+| Rejestracja | `POST /api/auth/register` | IP | 5 / godzinę |
+| Odnowienie tokena | `POST /api/auth/refresh` | IP | 30 / minutę |
+| Wylogowanie | `POST /api/auth/logout` | IP | 30 / minutę |
+| Reset hasła — żądanie | `POST /api/auth/forgot-password` | e-mail | 3 / godzinę |
+| Reset hasła — żądanie (IP) | `POST /api/auth/forgot-password` | IP | 10 / godzinę |
+| Reset hasła — wykonanie | `POST /api/auth/reset-password` | IP | 10 / godzinę |
+| Drugi etap logowania | `POST /api/auth/2fa/verify` | IP | 10 / minutę |
+| Drugi etap logowania (challenge) | `POST /api/auth/2fa/verify` | `auth_challenges.attempts` | 5 prób na challenge |
+| Operacje TOTP wymagające uwierzytelnienia | `2fa/setup`, `2fa/confirm`, `DELETE 2fa`, `2fa/recovery-codes` | użytkownik | 5 / minutę |
+| Pozostałe chronione API | m.in. `/api/auth/me`, `/api/profile`, `/api/tasks` | użytkownik | 60 / minutę |
+
+Zasady:
+
+- Limity per e-mail liczą się po **znormalizowanym** adresie i nie ujawniają,
+  czy konto istnieje.
+- Po wyczerpaniu 5 prób challenge jest unieważniany (`invalid_challenge`),
+  a użytkownik loguje się od nowa.
+- Limity nie zastępują blokad jednorazowych tokenów — te chronią
+  atomowe, warunkowe operacje w bazie.
 
 ## Standardy bezpieczeństwa
 

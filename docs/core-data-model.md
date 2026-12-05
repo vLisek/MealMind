@@ -29,7 +29,7 @@ i identyfikator `BIGINT` zostały zachowane. Model: `App\Models\User`.
 | --- | --- | --- | --- |
 | `id` | BIGINT | PK, autoincrement | bez zmian (M01) |
 | `name` | VARCHAR(255) | NOT NULL | bez zmian (M01) |
-| `email` | VARCHAR(255) | NOT NULL, UNIQUE, `CHECK (email = lower(btrim(email)))` | zawsze znormalizowany |
+| `email` | VARCHAR(255) | NOT NULL, UNIQUE, `CHECK (email ~ '^[\x21-\x7E]+$' AND email !~ '[A-Z]')` | zawsze znormalizowany (ASCII, bez białych znaków i wielkich liter) |
 | `email_verified_at` | TIMESTAMP | NULL | bez zmian (M01) |
 | `password` | VARCHAR(255) | NOT NULL | hash (cast `hashed`) |
 | `remember_token` | VARCHAR(100) | NULL | bez zmian (M01) |
@@ -73,24 +73,44 @@ wdrażają #23, #25 i #26.
 - `#[Fillable(['name', 'email', 'password'])]` — `role` i `auth_version`
   **nie** są mass-assignable. Zmiana odbywa się wyłącznie jawnie w kodzie
   serwerowym (`forceFill`, stany fabryki).
-- `#[Hidden(['password', 'remember_token'])]` — pola poufne nie trafiają
-  do `toArray()` / `toJson()`.
+- `#[Hidden(['password', 'remember_token', 'auth_version'])]` — pola poufne
+  nie trafiają do `toArray()` / `toJson()`. `auth_version` jest wewnętrznym
+  licznikiem i nigdy nie jest zwracany klientowi.
 - `password` ma cast `hashed`. Wybór algorytmu (Argon2id) należy do #23.
 
 ### Normalizacja adresów e-mail
 
-- **Aplikacja:** mutator `email` w `User` usuwa otaczające białe znaki
-  i zamienia litery na małe (`mb_strtolower(trim())`).
-- **Baza danych:** `CHECK (email = lower(btrim(email)))` odrzuca zapisy
-  omijające model. Razem z istniejącym indeksem unikalnym oznacza to
-  unikalność *znormalizowanych* adresów. Używane są wyłącznie wbudowane
-  funkcje PostgreSQL — projekt nie wprowadza własnych funkcji, procedur
-  ani triggerów.
-- **Migracja istniejących danych:** przed normalizacją migracja sprawdza
-  kolizje (np. `Ala@x.pl` i `ala@x.pl`). Jeżeli istnieją, **przerywa się
-  przed jakąkolwiek zmianą**, a komunikat zawiera wyłącznie identyfikatory
-  kont. Konta nie są usuwane ani scalane automatycznie — wymagają ręcznej
-  decyzji.
+**Obsługiwany format adresu:** po normalizacji wyłącznie znaki ASCII
+(`0x21`–`0x7E`): bez białych znaków, bez wielkich liter. Adresy
+internacjonalizowane (znaki spoza ASCII w części lokalnej lub domenie) nie są
+obsługiwane — domenę IDN należy podawać w postaci punycode (`xn--…`). Jest to
+zgodne z domyślną regułą walidacji `email` w Laravelu, która nie przyjmuje
+znaków spoza ASCII.
+
+- **Aplikacja:** `User::normalizeEmail()` (używany przez mutator `email`)
+  usuwa otaczające białe znaki — także Unicode (kategorie `\p{Z}`, `\s`,
+  znaki sterujące `\p{Cc}` i formatujące `\p{Cf}`, np. NBSP, spacja
+  ideograficzna, zero-width space, BOM) — i zamienia litery na małe
+  (`mb_strtolower`).
+- **Baza danych:** `CHECK (email ~ '^[\x21-\x7E]+$' AND email !~ '[A-Z]')`
+  odrzuca zapisy omijające model. Ograniczenie jest celowo oparte na
+  jawnych zakresach znaków, a nie na `lower()` / `btrim()`: te zależą od
+  kolacji bazy i obcinają wyłącznie spacje, co rozjeżdżałoby się z regułą
+  w PHP. Razem z istniejącym indeksem unikalnym daje to unikalność
+  *znormalizowanych* adresów. Używane są wyłącznie wbudowane operatory
+  PostgreSQL — projekt nie wprowadza własnych funkcji, procedur ani triggerów.
+- **Adres spoza obsługiwanego formatu** (np. `Jörg@x.pl`) jest po stronie
+  modelu normalizowany (`jörg@x.pl`), a następnie odrzucany przez bazę
+  (SQLSTATE `23514`). Warstwa walidacji w #23 powinna zwracać
+  `422 validation_failed` zanim zapis dotrze do bazy.
+- **Migracja istniejących danych:** przed jakąkolwiek zmianą migracja
+  normalizuje adresy w PHP i sprawdza (1) kolizje (np. `Ala@x.pl` i
+  ` ala@x.pl`) oraz (2) adresy spoza obsługiwanego formatu. Jeżeli
+  występuje którykolwiek przypadek, **przerywa się bez zmian w bazie**, a
+  komunikat zawiera wyłącznie identyfikatory kont (nie adresy). Konta nie
+  są usuwane ani scalane automatycznie — wymagają ręcznej decyzji.
+- Zgodność reguły PHP w modelu i w migracji pilnuje test
+  (`UserMigrationTest::test_migration_and_model_normalize_emails_identically`).
 
 ## Profil (`user_profiles`)
 
@@ -110,7 +130,7 @@ Relacja 1:1 z użytkownikiem. Model: `App\Models\UserProfile`
 | `protein_target_g` | NUMERIC(8,2) | NULL, `CHECK (protein_target_g >= 0)` |
 | `carbohydrate_target_g` | NUMERIC(8,2) | NULL, `CHECK (carbohydrate_target_g >= 0)` |
 | `fat_target_g` | NUMERIC(8,2) | NULL, `CHECK (fat_target_g >= 0)` |
-| `created_at`, `updated_at` | TIMESTAMPTZ | — |
+| `created_at`, `updated_at` | TIMESTAMPTZ | NOT NULL (bez wartości domyślnej w bazie — ustawia je Eloquent; bezpośrednie `INSERT` muszą je podać) |
 
 - Unikalność 1:1 wynika z tego, że `user_id` jest kluczem głównym.
 - Usunięcie użytkownika usuwa jego profil (`ON DELETE CASCADE`).
@@ -142,7 +162,7 @@ erDiagram
     users {
         bigint id PK
         varchar name
-        varchar email UK "znormalizowany (CHECK)"
+        varchar email UK "znormalizowany, ASCII (CHECK)"
         timestamp email_verified_at
         varchar password
         varchar remember_token
@@ -164,8 +184,8 @@ erDiagram
         numeric protein_target_g "≥ 0"
         numeric carbohydrate_target_g "≥ 0"
         numeric fat_target_g "≥ 0"
-        timestamptz created_at
-        timestamptz updated_at
+        timestamptz created_at "NOT NULL"
+        timestamptz updated_at "NOT NULL"
     }
 
     task_runs {
@@ -301,36 +321,60 @@ i zwykłego użytkownika (`user@mealmind.local`), każde z pustym profilem.
 
 Zasady bezpieczeństwa:
 
-- uruchamiany **wyłącznie jawnie** — nie jest wywoływany z `DatabaseSeeder`,
+- uruchamiany **wyłącznie jawnie** (`--class=DevelopmentUserSeeder`) — nie jest wywoływany z `DatabaseSeeder`,
 - działa **tylko** gdy `APP_ENV=local` (w innym środowisku rzuca wyjątek),
 - hasło pochodzi ze zmiennej `DEV_SEED_PASSWORD`; brak zmiennej = błąd;
   hasło nie jest nigdzie zapisywane ani wypisywane,
 - **nie modyfikuje istniejących kont** i nie nadaje im roli administratora
   (istniejący adres jest pomijany z ostrzeżeniem).
 
-Użycie:
+#### Uruchomienie w Dockerze
 
-1. W lokalnym, niecommitowanym `backend/.env` ustaw `DEV_SEED_PASSWORD`
-   (wartość znana tylko Tobie; `backend/.env.example` zawiera pustą zmienną).
-2. Uruchom:
+Kontener backendu **nie** czyta `backend/.env` z hosta (Docker Compose
+montuje tylko wybrane katalogi i przekazuje jawnie wymienione zmienne), a
+`docker-compose.yaml` nie przekazuje `DEV_SEED_PASSWORD`. Hasło przekazujemy
+więc jednorazowo z zmiennej środowiskowej bieżącej sesji PowerShella —
+bez zapisywania go w plikach i bez wpisywania wartości w linii poleceń
+(`-e NAZWA` bez wartości kopiuje zmienną z hosta):
 
-```bash
-docker compose exec backend php artisan db:seed --class=DevelopmentUserSeeder
+```powershell
+$env:DEV_SEED_PASSWORD = Read-Host "Hasło kont deweloperskich"
 ```
 
-`DatabaseSeeder` pozostaje bez zmian (tworzy `test@example.com` jako zwykłego
-użytkownika) i nigdy nie tworzy administratorów.
+```powershell
+docker compose exec -e DEV_SEED_PASSWORD backend php artisan db:seed --class=DevelopmentUserSeeder
+```
+
+```powershell
+Remove-Item Env:DEV_SEED_PASSWORD
+```
+
+Hasło powinno spełniać docelową politykę (15–128 znaków). Seeder tworzy
+konta tylko wtedy, gdy ich nie ma — ponowne uruchomienie pomija istniejące
+adresy i nie zmienia ich hasła ani roli.
+
+Zweryfikowane uruchomienie: bez zmiennej i przy `APP_ENV=production` seeder
+kończy się błędem (kod wyjścia 1); w `local` tworzy konto `admin` i `user`,
+każde z profilem i hashem hasła.
+
+#### `DatabaseSeeder`
+
+`DatabaseSeeder` tworzy `test@example.com` jako zwykłego użytkownika **wraz
+z pustym profilem** i nigdy nie tworzy administratorów.
 
 ## Decyzje i ograniczenia
 
 - Nie używamy własnych procedur składowanych, funkcji ani triggerów.
   Ograniczenia integralności to `CHECK`, `UNIQUE`, `PRIMARY KEY` i `FOREIGN KEY`.
   Test automatyczny sprawdza brak funkcji i triggerów w schemacie `public`.
-- `lower()` w PostgreSQL zależy od kolacji bazy, a `mb_strtolower()` w PHP
-  od Unicode; dla adresów ASCII wyniki są zgodne. Dla znaków spoza ASCII
-  możliwe jest odrzucenie zapisu przez `CHECK` — to świadomy kompromis
-  na rzecz spójności danych.
+- Normalizacja e-mail jest deterministyczna: reguła w PHP i `CHECK` w
+  PostgreSQL opisują ten sam, jawny format (ASCII bez białych znaków i
+  wielkich liter) i nie zależą od kolacji bazy — patrz
+  [Normalizacja adresów e-mail](#normalizacja-adresów-e-mail).
 - Schemat nie zawiera jeszcze struktur Meal Planner, Recipes ani ML
   (poza zakresem #22).
-- `down()` migracji `users` nie przywraca pierwotnej wielkości liter
-  adresów e-mail (normalizacja jest jednokierunkowa).
+- `down()` migracji `users` nie przywraca pierwotnej postaci adresów
+  e-mail (normalizacja jest jednokierunkowa).
+- Kolumny `created_at` / `updated_at` w `user_profiles` są `NOT NULL` bez
+  wartości domyślnej w bazie; bezpośrednie `INSERT` (poza Eloquent) muszą je
+  podać.

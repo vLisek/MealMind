@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +28,7 @@ class UserMigrationTest extends TestCase
         return require database_path("migrations/{$file}.php");
     }
 
-    private function usersMigration(): Migration
+    private function usersMigration(): object
     {
         return $this->migration('2026_12_05_100000_add_security_fields_to_users_table');
     }
@@ -131,6 +132,81 @@ class UserMigrationTest extends TestCase
         sort($emails, SORT_STRING);
         $this->assertSame(['Dup@Example.com', 'Other@Example.com', 'dup@example.com'], $emails);
         $this->assertFalse(Schema::hasColumn('users', 'role'));
+    }
+
+    public function test_upgrade_normalizes_unicode_whitespace_around_existing_emails(): void
+    {
+        $this->rollBackNewMigrations();
+
+        DB::table('users')->insert([
+            ['name' => 'Nbsp', 'email' => "\u{00A0}Nbsp@Example.com\t", 'password' => 'h', 'created_at' => now(), 'updated_at' => now()],
+            ['name' => 'Ideo', 'email' => "\u{3000}ideo@example.com\n", 'password' => 'h', 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        $this->usersMigration()->up();
+
+        $emails = DB::table('users')->orderBy('name')->pluck('email')->all();
+        $this->assertSame(['ideo@example.com', 'nbsp@example.com'], $emails);
+    }
+
+    public function test_upgrade_aborts_when_collision_is_hidden_behind_whitespace(): void
+    {
+        $this->rollBackNewMigrations();
+
+        DB::table('users')->insert([
+            ['name' => 'A', 'email' => 'same@example.com', 'password' => 'h', 'created_at' => now(), 'updated_at' => now()],
+            ['name' => 'B', 'email' => "\u{00A0}SAME@example.com", 'password' => 'h', 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('colliding accounts');
+
+        $this->usersMigration()->up();
+    }
+
+    public function test_upgrade_aborts_without_changes_for_unsupported_email_format(): void
+    {
+        $this->rollBackNewMigrations();
+
+        DB::table('users')->insert([
+            ['name' => 'Ok', 'email' => 'Fine@Example.com', 'password' => 'h', 'created_at' => now(), 'updated_at' => now()],
+            ['name' => 'Unicode', 'email' => 'Jörg@example.com', 'password' => 'h', 'created_at' => now(), 'updated_at' => now()],
+            ['name' => 'Spaced', 'email' => 'two words@example.com', 'password' => 'h', 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        try {
+            $this->usersMigration()->up();
+            $this->fail('Migration should abort for unsupported email formats.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('unsupported email format', $e->getMessage());
+            $this->assertStringNotContainsString('example.com', $e->getMessage());
+        }
+
+        $this->assertSame('Fine@Example.com', DB::table('users')->where('name', 'Ok')->value('email'));
+        $this->assertFalse(Schema::hasColumn('users', 'role'));
+    }
+
+    public function test_migration_and_model_normalize_emails_identically(): void
+    {
+        $migration = $this->usersMigration();
+
+        foreach ([
+            '  Mixed@Example.COM ',
+            "\t\nTab@example.com\r",
+            "\u{00A0}nb@example.com\u{00A0}",
+            "\u{3000}wide@example.com",
+            "\u{200B}zw@example.com",
+            "\u{FEFF}bom@example.com",
+            'İstanbul@example.com',
+            'ÜMLAUT@Example.com',
+            'plain@example.com',
+        ] as $input) {
+            $this->assertSame(
+                User::normalizeEmail($input),
+                $migration->normalizeEmail($input),
+                'Normalization differs for: '.bin2hex($input)
+            );
+        }
     }
 
     public function test_down_and_up_round_trip_restores_schema(): void

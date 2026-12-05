@@ -169,4 +169,15 @@ class UserFactoryAndSeederTest extends TestCase
         $this->assertSame(0, User::where('role', UserRole::Admin->value)->count());
         $this->assertDatabaseMissing('users', ['email' => DevelopmentUserSeeder::ADMIN_EMAIL]);
     }
+
+    public function test_default_database_seeder_creates_user_with_profile(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $user = User::where('email', 'test@example.com')->firstOrFail();
+
+        $this->assertSame(UserRole::User, $user->role);
+        $this->assertNotNull($user->profile);
+        $this->assertDatabaseCount('user_profiles', 1);
+    }
 }

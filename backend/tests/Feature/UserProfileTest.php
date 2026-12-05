@@ -29,7 +29,8 @@ class UserProfileTest extends TestCase
         $user = User::factory()->withProfile()->create();
 
         $this->assertDatabaseRejects(
-            fn () => DB::table('user_profiles')->insert(['user_id' => $user->id]),
+            fn () => DB::table('user_profiles')->insert($this->rawProfileRow($user->id)),
+            self::SQLSTATE_UNIQUE_VIOLATION,
             'Second profile for the same user was accepted.'
         );
     }
@@ -37,7 +38,8 @@ class UserProfileTest extends TestCase
     public function test_foreign_key_rejects_profile_for_missing_user(): void
     {
         $this->assertDatabaseRejects(
-            fn () => DB::table('user_profiles')->insert(['user_id' => 999999]),
+            fn () => DB::table('user_profiles')->insert($this->rawProfileRow(999999)),
+            self::SQLSTATE_FOREIGN_KEY_VIOLATION,
             'Profile for a non-existent user was accepted.'
         );
     }
@@ -52,10 +54,43 @@ class UserProfileTest extends TestCase
         $this->assertDatabaseMissing('user_profiles', ['user_id' => $id]);
     }
 
+    public function test_timestamps_are_not_null_in_database(): void
+    {
+        $withoutCreated = User::factory()->create();
+        $withoutUpdated = User::factory()->create();
+        $withoutBoth = User::factory()->create();
+
+        $this->assertDatabaseRejects(
+            fn () => DB::table('user_profiles')->insert($this->rawProfileRow($withoutCreated->id, ['created_at' => null])),
+            self::SQLSTATE_NOT_NULL_VIOLATION,
+            'NULL created_at was accepted.'
+        );
+        $this->assertDatabaseRejects(
+            fn () => DB::table('user_profiles')->insert($this->rawProfileRow($withoutUpdated->id, ['updated_at' => null])),
+            self::SQLSTATE_NOT_NULL_VIOLATION,
+            'NULL updated_at was accepted.'
+        );
+        $this->assertDatabaseRejects(
+            fn () => DB::table('user_profiles')->insert(['user_id' => $withoutBoth->id]),
+            self::SQLSTATE_NOT_NULL_VIOLATION,
+            'Profile without timestamps was accepted.'
+        );
+    }
+
+    public function test_eloquent_sets_timestamps_on_create(): void
+    {
+        $user = User::factory()->create();
+
+        $profile = $user->profile()->create([])->refresh();
+
+        $this->assertNotNull($profile->created_at);
+        $this->assertNotNull($profile->updated_at);
+    }
+
     public function test_json_collections_default_to_empty_arrays(): void
     {
         $user = User::factory()->create();
-        DB::table('user_profiles')->insert(['user_id' => $user->id]);
+        DB::table('user_profiles')->insert($this->rawProfileRow($user->id));
 
         $profile = UserProfile::findOrFail($user->id);
 
@@ -112,10 +147,8 @@ class UserProfileTest extends TestCase
             $user = User::factory()->create();
 
             $this->assertDatabaseRejects(
-                fn () => DB::table('user_profiles')->insert([
-                    'user_id' => $user->id,
-                    $column => $invalid,
-                ]),
+                fn () => DB::table('user_profiles')->insert($this->rawProfileRow($user->id, [$column => $invalid])),
+                self::SQLSTATE_CHECK_VIOLATION,
                 "Non-array JSON {$invalid} was accepted for {$column}."
             );
         }
@@ -139,11 +172,12 @@ class UserProfileTest extends TestCase
         $user = User::factory()->create();
 
         $this->assertDatabaseRejects(
-            fn () => DB::table('user_profiles')->insert(['user_id' => $user->id, $column => -0.01]),
+            fn () => DB::table('user_profiles')->insert($this->rawProfileRow($user->id, [$column => -0.01])),
+            self::SQLSTATE_CHECK_VIOLATION,
             "Negative {$column} was accepted."
         );
 
-        DB::table('user_profiles')->insert(['user_id' => $user->id, $column => 0]);
+        DB::table('user_profiles')->insert($this->rawProfileRow($user->id, [$column => 0]));
 
         $this->assertDatabaseHas('user_profiles', ['user_id' => $user->id]);
     }
@@ -154,11 +188,13 @@ class UserProfileTest extends TestCase
         $negative = User::factory()->create();
 
         $this->assertDatabaseRejects(
-            fn () => DB::table('user_profiles')->insert(['user_id' => $zero->id, 'daily_calorie_target' => 0]),
+            fn () => DB::table('user_profiles')->insert($this->rawProfileRow($zero->id, ['daily_calorie_target' => 0])),
+            self::SQLSTATE_CHECK_VIOLATION,
             'Zero calorie target was accepted.'
         );
         $this->assertDatabaseRejects(
-            fn () => DB::table('user_profiles')->insert(['user_id' => $negative->id, 'daily_calorie_target' => -100]),
+            fn () => DB::table('user_profiles')->insert($this->rawProfileRow($negative->id, ['daily_calorie_target' => -100])),
+            self::SQLSTATE_CHECK_VIOLATION,
             'Negative calorie target was accepted.'
         );
     }

@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\AssertsDatabaseRejections;
 use Tests\TestCase;
 
@@ -36,6 +37,7 @@ class UserModelTest extends TestCase
     {
         $this->assertDatabaseRejects(
             fn () => DB::table('users')->insert($this->rawUserRow(['role' => 'superuser'])),
+            self::SQLSTATE_CHECK_VIOLATION,
             'Invalid role was accepted by the database.'
         );
     }
@@ -44,6 +46,7 @@ class UserModelTest extends TestCase
     {
         $this->assertDatabaseRejects(
             fn () => DB::table('users')->insert($this->rawUserRow(['auth_version' => -1])),
+            self::SQLSTATE_CHECK_VIOLATION,
             'Negative auth_version was accepted by the database.'
         );
     }
@@ -56,16 +59,32 @@ class UserModelTest extends TestCase
         $this->assertSame(7, $user->refresh()->auth_version);
     }
 
-    public function test_email_is_normalized_on_assignment(): void
+    /**
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public static function trimmedEmails(): array
+    {
+        return [
+            'spaces and uppercase' => ['  Mixed.Case@Example.COM  ', 'mixed.case@example.com'],
+            'tab and newline' => ["\t\nuser@example.com\r\n", 'user@example.com'],
+            'no-break space' => ["\u{00A0}user@example.com\u{00A0}", 'user@example.com'],
+            'ideographic space' => ["\u{3000}user@example.com\u{3000}", 'user@example.com'],
+            'zero-width space' => ["\u{200B}user@example.com", 'user@example.com'],
+            'already normalized' => ['user@example.com', 'user@example.com'],
+        ];
+    }
+
+    #[DataProvider('trimmedEmails')]
+    public function test_email_is_normalized_and_accepted_by_database(string $input, string $expected): void
     {
         $user = User::create([
             'name' => 'Case Test',
-            'email' => "  Mixed.Case@Example.COM \t",
+            'email' => $input,
             'password' => 'a-long-enough-password',
         ]);
 
-        $this->assertSame('mixed.case@example.com', $user->email);
-        $this->assertDatabaseHas('users', ['email' => 'mixed.case@example.com']);
+        $this->assertSame($expected, $user->email);
+        $this->assertDatabaseHas('users', ['email' => $expected]);
     }
 
     public function test_normalized_email_uniqueness_is_enforced_by_database(): void
@@ -73,21 +92,51 @@ class UserModelTest extends TestCase
         User::factory()->create(['email' => 'dupe@example.com']);
 
         $this->assertDatabaseRejects(
-            fn () => User::factory()->create(['email' => '  DUPE@Example.com ']),
+            fn () => User::factory()->create(['email' => "\t DUPE@Example.com\u{00A0}"]),
+            self::SQLSTATE_UNIQUE_VIOLATION,
             'Duplicate normalized email was accepted.'
         );
     }
 
-    public function test_database_rejects_non_normalized_email_inserted_directly(): void
+    /**
+     * Adresy, które model normalizuje do postaci niedozwolonej w bazie
+     * (obsługiwany format to ASCII bez białych znaków) albo które trafiają
+     * do bazy z pominięciem modelu.
+     *
+     * @return array<string, array{0: string}>
+     */
+    public static function emailsRejectedByDatabase(): array
+    {
+        return [
+            'uppercase' => ['Upper@Example.com'],
+            'leading space' => [' padded@example.com'],
+            'trailing space' => ['padded@example.com '],
+            'trailing tab' => ["padded@example.com\t"],
+            'internal space' => ['two words@example.com'],
+            'no-break space' => ["user@example.com\u{00A0}"],
+            'non-ascii letter' => ['jörg@example.com'],
+            'non-ascii domain' => ['user@bücher.example'],
+            'turkish dotted capital I' => ["\u{0130}user@example.com"],
+            'empty string' => [''],
+        ];
+    }
+
+    #[DataProvider('emailsRejectedByDatabase')]
+    public function test_database_rejects_unsupported_email_format_inserted_directly(string $email): void
     {
         $this->assertDatabaseRejects(
-            fn () => DB::table('users')->insert($this->rawUserRow(['email' => 'Upper@Example.com'])),
-            'Non-normalized email was accepted by the database.'
+            fn () => DB::table('users')->insert($this->rawUserRow(['email' => $email])),
+            self::SQLSTATE_CHECK_VIOLATION,
+            'Unsupported email format was accepted by the database.'
         );
+    }
 
+    public function test_model_normalized_non_ascii_email_is_still_rejected_by_database(): void
+    {
         $this->assertDatabaseRejects(
-            fn () => DB::table('users')->insert($this->rawUserRow(['email' => ' padded@example.com'])),
-            'Email with surrounding spaces was accepted by the database.'
+            fn () => User::factory()->create(['email' => '  JÖRG@Example.com ']),
+            self::SQLSTATE_CHECK_VIOLATION,
+            'Non-ASCII email was accepted.'
         );
     }
 
@@ -131,7 +180,9 @@ class UserModelTest extends TestCase
 
         $this->assertArrayNotHasKey('password', $array);
         $this->assertArrayNotHasKey('remember_token', $array);
+        $this->assertArrayNotHasKey('auth_version', $array);
         $this->assertStringNotContainsString('remember_token', $json);
+        $this->assertStringNotContainsString('auth_version', $json);
         $this->assertSame('user', $array['role']);
     }
 

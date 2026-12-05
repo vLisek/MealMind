@@ -32,7 +32,8 @@ return new class extends Migration
             $table->decimal('protein_target_g', 8, 2)->nullable();
             $table->decimal('carbohydrate_target_g', 8, 2)->nullable();
             $table->decimal('fat_target_g', 8, 2)->nullable();
-            $table->timestampsTz();
+            $table->timestampTz('created_at');
+            $table->timestampTz('updated_at');
         });
 
         foreach (self::JSON_COLLECTIONS as $column) {
