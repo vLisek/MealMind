@@ -66,6 +66,11 @@ Dla błędów walidacji (422) odpowiedź zawiera dodatkowo pole
 | 503 | `upstream_unavailable` | Usługa Python jest niedostępna (odmowa połączenia, błąd DNS) | Zaimplementowane |
 | 504 | `upstream_timeout` | Przekroczono limit czasu połączenia lub odpowiedzi usługi Python | Zaimplementowane |
 
+Kody uwierzytelniania i autoryzacji (401, 403, 409, 429 oraz
+`invalid_request`, `invalid_reset_token`) są częścią **docelowego
+kontraktu M02** i nie są jeszcze zaimplementowane — pełny katalog
+znajduje się w [security-contract.md](security-contract.md#katalog-kodów-błędów).
+
 Powyższe kody `error.code` są też używane jako `error.code` wewnątrz
 obiektu zadania asynchronicznego (`GET /api/tasks/{id}`) — patrz
 niżej. Status HTTP ma tam jednak zawsze wartość 200, nawet dla
