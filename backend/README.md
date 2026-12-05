@@ -89,6 +89,19 @@ docker compose exec backend php artisan migrate
 docker compose exec backend php artisan migrate:status
 ```
 
+Model użytkownika i profilu opisuje
+[docs/core-data-model.md](../docs/core-data-model.md), a kontrakt
+uwierzytelniania i autoryzacji (stan docelowy M02) —
+[docs/security-contract.md](../docs/security-contract.md).
+
+Konta deweloperskie (administrator i zwykły użytkownik) tworzy wyłącznie
+jawnie uruchamiany seeder, tylko w środowisku `local`, z hasłem
+z `DEV_SEED_PASSWORD` w lokalnym `.env`:
+
+```bash
+docker compose exec backend php artisan db:seed --class=DevelopmentUserSeeder
+```
+
 ## Testy i jakość kodu
 
 Testy korzystają z osobnej bazy `mealmind_test`.

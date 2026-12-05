@@ -234,6 +234,8 @@ Szczegółowe informacje znajdują się w [dokumentacji bazy danych](docs/databa
 - [Python Service](python-service/README.md)
 - [PostgreSQL](docs/database.md)
 - [Komunikacja frontend–backend](docs/service-communication.md)
+- [Model danych użytkownika i profilu](docs/core-data-model.md)
+- [Kontrakt bezpieczeństwa M02](docs/security-contract.md)
 
 ## Continuous Integration
 
