@@ -507,20 +507,25 @@ kodu.
 | Grupa | Endpointy | Klucz limitu | Limit początkowy |
 | --- | --- | --- | --- |
 | Logowanie | `POST /api/auth/login` | e-mail + IP | 5 / minutę |
-| Logowanie (IP) | `POST /api/auth/login` | IP | 20 / minutę |
-| Rejestracja | `POST /api/auth/register` | IP | 5 / godzinę |
-| Odnowienie tokena | `POST /api/auth/refresh` | IP | 30 / minutę |
+| Logowanie (IP) | `POST /api/auth/login` | IP | 30 / minutę |
+| Rejestracja | `POST /api/auth/register` | IP | 5 / 15 minut |
+| Odnowienie tokena | `POST /api/auth/refresh` | sesja (`sid`) | 30 / minutę |
 | Wylogowanie | `POST /api/auth/logout` | IP | 30 / minutę |
 | Reset hasła — żądanie | `POST /api/auth/forgot-password` | e-mail | 3 / godzinę |
 | Reset hasła — żądanie (IP) | `POST /api/auth/forgot-password` | IP | 10 / godzinę |
-| Reset hasła — wykonanie | `POST /api/auth/reset-password` | IP | 10 / godzinę |
-| Drugi etap logowania | `POST /api/auth/2fa/verify` | IP | 10 / minutę |
+| Reset hasła — wykonanie | `POST /api/auth/reset-password` | konto + IP | 5 / 15 minut |
+| TOTP — limit dodatkowy | `POST /api/auth/2fa/verify` | użytkownik | 10 / minutę |
 | Drugi etap logowania (challenge) | `POST /api/auth/2fa/verify` | `auth_challenges.attempts` | 5 prób na challenge |
 | Operacje TOTP wymagające uwierzytelnienia | `2fa/setup`, `2fa/confirm`, `DELETE 2fa`, `2fa/recovery-codes` | użytkownik | 5 / minutę |
-| Pozostałe chronione API | m.in. `/api/auth/me`, `/api/profile`, `/api/tasks` | użytkownik | 60 / minutę |
+| Tworzenie zadań | `POST /api/tasks` | użytkownik | 10 / minutę |
+| Pozostałe chronione API | m.in. `/api/auth/me`, `/api/profile`, `GET /api/tasks/{id}` | użytkownik | 60 / minutę |
 
 Zasady:
 
+- **Właściwy klucz limitowania ma znaczenie.** Limit na IP nie zastępuje
+  limitu na użytkownika lub sesję: limity z kluczem użytkownika albo
+  sesji (`refresh`, `2fa/verify`, tworzenie zadań, operacje TOTP) liczy się
+  po tożsamości z uwierzytelnienia, a nie po adresie IP.
 - Limity per e-mail liczą się po **znormalizowanym** adresie i nie ujawniają,
   czy konto istnieje.
 - Po wyczerpaniu 5 prób challenge jest unieważniany (`invalid_challenge`),

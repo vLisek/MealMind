@@ -29,7 +29,7 @@ i identyfikator `BIGINT` zostały zachowane. Model: `App\Models\User`.
 | --- | --- | --- | --- |
 | `id` | BIGINT | PK, autoincrement | bez zmian (M01) |
 | `name` | VARCHAR(255) | NOT NULL | bez zmian (M01) |
-| `email` | VARCHAR(255) | NOT NULL, UNIQUE, `CHECK (email ~ '^[\x21-\x7E]+$' AND email !~ '[A-Z]')` | zawsze znormalizowany (ASCII, bez białych znaków i wielkich liter) |
+| `email` | VARCHAR(255) | NOT NULL, UNIQUE, `CHECK (email COLLATE "C" ~ '^[\x21-\x7E]+$' AND email COLLATE "C" !~ '[A-Z]')` | zawsze znormalizowany (ASCII, bez białych znaków i wielkich liter) |
 | `email_verified_at` | TIMESTAMP | NULL | bez zmian (M01) |
 | `password` | VARCHAR(255) | NOT NULL | hash (cast `hashed`) |
 | `remember_token` | VARCHAR(100) | NULL | bez zmian (M01) |
@@ -92,11 +92,12 @@ znaków spoza ASCII.
   znaki sterujące `\p{Cc}` i formatujące `\p{Cf}`, np. NBSP, spacja
   ideograficzna, zero-width space, BOM) — i zamienia litery na małe
   (`mb_strtolower`).
-- **Baza danych:** `CHECK (email ~ '^[\x21-\x7E]+$' AND email !~ '[A-Z]')`
+- **Baza danych:** `CHECK (email COLLATE "C" ~ '^[\x21-\x7E]+$' AND email COLLATE "C" !~ '[A-Z]')`
   odrzuca zapisy omijające model. Ograniczenie jest celowo oparte na
   jawnych zakresach znaków, a nie na `lower()` / `btrim()`: te zależą od
   kolacji bazy i obcinają wyłącznie spacje, co rozjeżdżałoby się z regułą
-  w PHP. Razem z istniejącym indeksem unikalnym daje to unikalność
+  w PHP. Jawne `COLLATE "C"` gwarantuje, że dopasowanie wyrażeń regularnych
+  nie zależy od kolacji bazy ani kolumny. Razem z istniejącym indeksem unikalnym daje to unikalność
   *znormalizowanych* adresów. Używane są wyłącznie wbudowane operatory
   PostgreSQL — projekt nie wprowadza własnych funkcji, procedur ani triggerów.
 - **Adres spoza obsługiwanego formatu** (np. `Jörg@x.pl`) jest po stronie
@@ -360,7 +361,10 @@ każde z profilem i hashem hasła.
 #### `DatabaseSeeder`
 
 `DatabaseSeeder` tworzy `test@example.com` jako zwykłego użytkownika **wraz
-z pustym profilem** i nigdy nie tworzy administratorów.
+z profilem wypełnionym przykładowymi danymi** (`UserProfileFactory`, np.
+losowy typ diety i cele żywieniowe — to nie jest profil pusty) i nigdy nie
+tworzy administratorów. Puste profile tworzy wyłącznie migracja dla
+istniejących kont oraz `DevelopmentUserSeeder`.
 
 ## Decyzje i ograniczenia
 

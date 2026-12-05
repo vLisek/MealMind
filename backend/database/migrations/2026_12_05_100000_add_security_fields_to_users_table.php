@@ -70,7 +70,7 @@ return new class extends Migration
         DB::statement("ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('user', 'admin'))");
         DB::statement('ALTER TABLE users ADD CONSTRAINT users_auth_version_check CHECK (auth_version >= 0)');
         DB::statement(
-            "ALTER TABLE users ADD CONSTRAINT users_email_normalized_check CHECK (email ~ '^[\\x21-\\x7E]+$' AND email !~ '[A-Z]')"
+            "ALTER TABLE users ADD CONSTRAINT users_email_normalized_check CHECK (email COLLATE \"C\" ~ '^[\\x21-\\x7E]+$' AND email COLLATE \"C\" !~ '[A-Z]')"
         );
     }
 

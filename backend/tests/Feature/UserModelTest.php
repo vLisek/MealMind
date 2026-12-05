@@ -140,6 +140,15 @@ class UserModelTest extends TestCase
         );
     }
 
+    public function test_email_check_constraint_uses_explicit_c_collation(): void
+    {
+        $definition = DB::selectOne(
+            "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'users_email_normalized_check'"
+        )->def;
+
+        $this->assertSame(2, substr_count($definition, 'COLLATE "C"'));
+    }
+
     public function test_security_fields_are_protected_from_mass_assignment(): void
     {
         $user = User::create([
