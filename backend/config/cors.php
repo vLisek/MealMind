@@ -1,38 +1,47 @@
 <?php
 
-return [
+$origin = env('FRONTEND_URL', 'http://localhost:5173');
 
-    /*
-    |--------------------------------------------------------------------------
-    | Cross-Origin Resource Sharing (CORS) Configuration
-    |--------------------------------------------------------------------------
-    |
-    | Here you may configure your settings for cross-origin resource sharing
-    | or "CORS". This determines what cross-origin operations may execute
-    | in web browsers. You are free to adjust these settings as needed.
-    |
-    | Only the frontend's own origin is allowed, and only for the JSON API
-    | routes. No credentials (cookies) are used by this API, and no
-    | wildcard origin is permitted.
-    |
-    | To learn more: https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
-    |
-    */
+$parts = is_string($origin)
+    ? parse_url($origin)
+    : false;
+
+$validOrigin = is_string($origin)
+    && filter_var($origin, FILTER_VALIDATE_URL) !== false
+    && is_array($parts)
+    && in_array($parts['scheme'] ?? null, ['http', 'https'], true)
+    && isset($parts['host'])
+    && ! isset($parts['path'])
+    && ! isset($parts['query'])
+    && ! isset($parts['fragment'])
+    && ! isset($parts['user'])
+    && ! isset($parts['pass'])
+    && ! str_contains($origin, '*');
+
+return [
 
     'paths' => ['api/*'],
 
-    'allowed_methods' => ['GET', 'POST', 'OPTIONS'],
+    'allowed_methods' => ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
 
-    'allowed_origins' => [env('FRONTEND_URL', 'http://localhost:5173')],
+    'allowed_origins' => $validOrigin ? [$origin] : [],
 
     'allowed_origins_patterns' => [],
 
-    'allowed_headers' => ['Accept', 'Content-Type'],
+    'allowed_headers' => [
+        'Accept',
+        'Content-Type',
+        'Authorization',
+        'X-MealMind-CSRF',
+    ],
 
-    'exposed_headers' => [],
+    'exposed_headers' => [
+        'Retry-After',
+        'WWW-Authenticate',
+    ],
 
     'max_age' => 0,
 
-    'supports_credentials' => false,
+    'supports_credentials' => true,
 
 ];

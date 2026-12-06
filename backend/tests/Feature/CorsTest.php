@@ -19,7 +19,8 @@ class CorsTest extends TestCase
         $response
             ->assertStatus(204)
             ->assertHeader('Access-Control-Allow-Origin', $origin)
-            ->assertHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+            ->assertHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
+            ->assertHeader('Access-Control-Allow-Credentials', 'true');
     }
 
     public function test_cors_header_never_reflects_a_disallowed_origin(): void

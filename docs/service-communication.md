@@ -66,10 +66,15 @@ Dla błędów walidacji (422) odpowiedź zawiera dodatkowo pole
 | 503 | `upstream_unavailable` | Usługa Python jest niedostępna (odmowa połączenia, błąd DNS) | Zaimplementowane |
 | 504 | `upstream_timeout` | Przekroczono limit czasu połączenia lub odpowiedzi usługi Python | Zaimplementowane |
 
-Kody uwierzytelniania i autoryzacji (401, 403, 409, 429 oraz
-`invalid_request`, `invalid_reset_token`) są częścią **docelowego
-kontraktu M02** i nie są jeszcze zaimplementowane — pełny katalog
-znajduje się w [security-contract.md](security-contract.md#katalog-kodów-błędów).
+Issue #23 rozszerza format błędów API o błędy uwierzytelniania,
+sesji, CSRF, nieprawidłowego JSON oraz przekroczenia limitu żądań
+(HTTP 400, 401, 403 i 429).
+
+Pełny katalog kodów błędów wraz ze stanem implementacji znajduje się
+w [security-contract.md](security-contract.md#katalog-kodów-błędów).
+
+Odpowiedzi 401 dla chronionych endpointów zawierają
+`WWW-Authenticate`, a odpowiedzi 429 zawierają `Retry-After`.
 
 Powyższe kody `error.code` są też używane jako `error.code` wewnątrz
 obiektu zadania asynchronicznego (`GET /api/tasks/{id}`) — patrz
@@ -86,10 +91,20 @@ Zmienna `FRONTEND_URL` (domyślnie `http://localhost:5173`)
 określa jedyny dozwolony origin dla tras `api/*`, zgodnie
 z konfiguracją `backend/config/cors.php`:
 
-- dozwolone metody: `GET`, `POST`, `OPTIONS`,
-- dozwolone nagłówki: `Accept`, `Content-Type`,
-- brak obsługi poświadczeń (`supports_credentials: false`),
-- brak wildcardu originów.
+- dozwolone metody: `GET`, `POST`, `PATCH`, `DELETE`, `OPTIONS`,
+- dozwolone nagłówki: `Accept`, `Content-Type`, `Authorization`,
+  `X-MealMind-CSRF`,
+- udostępniane nagłówki odpowiedzi: `Retry-After`, `WWW-Authenticate`,
+- obsługa poświadczeń (`supports_credentials: true`),
+- brak wildcardu originów,
+- niepoprawny `FRONTEND_URL` skutkuje pustą listą zaufanych originów.
+
+Endpointy logowania, odnowienia sesji i wylogowania dodatkowo
+weryfikują `Origin`, `Content-Type: application/json` oraz
+`X-MealMind-CSRF: 1`.
+
+Integracja klienta HTTP z access JWT, refresh cookie i koordynacją
+odnowień pozostaje w zakresie #29.
 
 ### Zaobserwowane zachowanie middleware CORS
 

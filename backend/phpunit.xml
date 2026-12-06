@@ -29,6 +29,9 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <env name="ARGON_MEMORY" value="19456" force="true"/>
+        <env name="ARGON_TIME" value="2" force="true"/>
+        <env name="ARGON_THREADS" value="1" force="true"/>
 
         <server name="APP_ENV" value="testing"/>
         <server name="CACHE_STORE" value="array"/>

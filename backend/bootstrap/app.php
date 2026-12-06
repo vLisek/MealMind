@@ -1,9 +1,12 @@
 <?php
 
+use App\Http\Middleware\EnsureValidJson;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
@@ -17,9 +20,27 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        $middleware->api(prepend: [
+            EnsureValidJson::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Prevent credentials and SQL bindings from leaking into logs.
+        $exceptions->report(function (Throwable $e) {
+            $authRequest = app()->bound('request')
+                && request()->is('api/auth/*');
+
+            if (! ($e instanceof PDOException) && ! $authRequest) {
+                return null;
+            }
+
+            Log::error('Security-sensitive operation failed.', [
+                'exception_type' => $e::class,
+            ]);
+
+            return false;
+        });
+
         // All "api/*" responses must be JSON, no matter what the client's
         // Accept header says (curl, misconfigured clients, etc.).
         $exceptions->shouldRenderJsonWhen(function (Request $request, Throwable $e) {
@@ -76,16 +97,88 @@ return Application::configure(basePath: dirname(__DIR__))
             ], 405, $e->getHeaders());
         });
 
+        // Authentication failures from Laravel's native mechanisms.
+        $exceptions->render(function (
+            AuthenticationException $e,
+            Request $request
+        ) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+
+            return response()->json([
+                'error' => [
+                    'code' => 'unauthenticated',
+                    'message' => 'Authentication is required.',
+                ],
+            ], 401, [
+                'WWW-Authenticate' => 'Bearer',
+                'Cache-Control' => 'no-store',
+            ]);
+        });
+
+        // Consistent API errors with original HTTP headers.
+        $exceptions->render(function (
+            HttpExceptionInterface $e,
+            Request $request
+        ) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+
+            $status = $e->getStatusCode();
+
+            $error = match ($status) {
+                400 => [
+                    'code' => 'invalid_request',
+                    'message' => 'The request is invalid.',
+                ],
+                401 => [
+                    'code' => 'unauthenticated',
+                    'message' => 'Authentication is required.',
+                ],
+                403 => [
+                    'code' => 'forbidden',
+                    'message' => 'Access is forbidden.',
+                ],
+                429 => [
+                    'code' => 'too_many_requests',
+                    'message' => 'Too many requests. Please try again later.',
+                ],
+                default => null,
+            };
+
+            if ($error === null) {
+                return null;
+            }
+
+            $response = response()->json([
+                'error' => $error,
+            ], $status, $e->getHeaders());
+
+            $response->headers->set(
+                'Cache-Control',
+                'no-store'
+            );
+
+            if (
+                $status === 401
+                && ! $response->headers->has('WWW-Authenticate')
+            ) {
+                $response->headers->set(
+                    'WWW-Authenticate',
+                    'Bearer'
+                );
+            }
+
+            return $response;
+        });
+
         // Fallback for anything truly unexpected on api/* (registered last,
         // after the specific handlers above, so it never shadows them).
-        // Any other HTTP exception (401/403/429/...) is left to Laravel's
-        // default JSON rendering rather than being flattened to 500 - none
-        // of those status codes are in scope for this contract yet, since
-        // there is no auth or rate limiting on these routes. An *explicit*
-        // 500 (e.g. abort(500) or `throw new HttpException(500, ...)`) is
-        // still wrapped in the same safe envelope as any other unexpected
-        // error, since from the client's point of view both are the same
-        // thing.
+        // HTTP exceptions not handled above retain their original status.
+        // Explicit 500 responses and unexpected exceptions use the same
+        // safe internal_error envelope.
         $exceptions->render(function (Throwable $e, Request $request) {
             if (! $request->is('api/*')) {
                 return null;

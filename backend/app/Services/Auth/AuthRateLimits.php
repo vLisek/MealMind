@@ -1,0 +1,97 @@
+<?php
+
+namespace App\Services\Auth;
+
+use App\Models\AuthRefreshToken;
+use App\Models\User;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
+
+class AuthRateLimits
+{
+    public static function register(): void
+    {
+        RateLimiter::for('auth-register', function (Request $request) {
+            return self::limit('register', 'ip:'.$request->ip());
+        });
+
+        RateLimiter::for('auth-login', function (Request $request) {
+            $email = $request->json('email');
+
+            $normalized = is_string($email)
+                ? User::normalizeEmail($email)
+                : '';
+
+            return [
+                self::limit(
+                    'login_ip',
+                    'ip:'.$request->ip()
+                ),
+                self::limit(
+                    'login',
+                    'account:'.hash('sha256', $normalized)
+                        .':'.$request->ip()
+                ),
+            ];
+        });
+
+        RateLimiter::for('auth-refresh', function (Request $request) {
+            $rawToken = $request->cookie(
+                config('security.cookie.name')
+            );
+
+            $service = app(RefreshTokenService::class);
+
+            if (
+                is_string($rawToken)
+                && $service->isValidFormat($rawToken)
+            ) {
+                $sessionId = AuthRefreshToken::query()
+                    ->where(
+                        'token_hash',
+                        $service->hash($rawToken)
+                    )
+                    ->value('session_id');
+
+                if ($sessionId !== null) {
+                    return self::limit(
+                        'refresh',
+                        'session:'.$sessionId
+                    );
+                }
+            }
+
+            return self::limit(
+                'refresh',
+                'unknown-session:'.$request->ip()
+            );
+        });
+
+        RateLimiter::for('auth-logout', function (Request $request) {
+            return self::limit(
+                'logout',
+                'ip:'.$request->ip()
+            );
+        });
+
+        RateLimiter::for('authenticated-api', function (Request $request) {
+            return self::limit(
+                'authenticated',
+                'user:'.$request->user()->getAuthIdentifier()
+            );
+        });
+    }
+
+    private static function limit(
+        string $name,
+        string $key
+    ): Limit {
+        $settings = config('security.rate_limits.'.$name);
+
+        return Limit::perSecond(
+            $settings['attempts'],
+            $settings['decay_seconds']
+        )->by($key);
+    }
+}

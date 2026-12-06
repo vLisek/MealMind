@@ -1,6 +1,13 @@
 <?php
 
+use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\Auth\MeController;
+use App\Http\Controllers\Auth\RegisterController;
+use App\Http\Controllers\Auth\SessionController;
 use App\Http\Controllers\TaskController;
+use App\Http\Middleware\AuthenticateJwt;
+use App\Http\Middleware\EnsureAuthCsrf;
+use App\Http\Middleware\ThrottleAuthRequests;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/health', function () {
@@ -22,3 +29,34 @@ Route::get('/status', function () {
 // Demo async task endpoints (#9): queue an echo task and poll its state.
 Route::post('/tasks', [TaskController::class, 'store']);
 Route::get('/tasks/{task}', [TaskController::class, 'show']);
+
+Route::prefix('auth')->group(function () {
+    Route::post('/register', RegisterController::class)
+        ->middleware(
+            ThrottleAuthRequests::class.':auth-register'
+        );
+
+    Route::post('/login', LoginController::class)
+        ->middleware([
+            EnsureAuthCsrf::class,
+            ThrottleAuthRequests::class.':auth-login',
+        ]);
+
+    Route::post('/refresh', [SessionController::class, 'refresh'])
+        ->middleware([
+            EnsureAuthCsrf::class,
+            ThrottleAuthRequests::class.':auth-refresh',
+        ]);
+
+    Route::post('/logout', [SessionController::class, 'logout'])
+        ->middleware([
+            EnsureAuthCsrf::class,
+            ThrottleAuthRequests::class.':auth-logout',
+        ]);
+
+    Route::get('/me', MeController::class)
+        ->middleware([
+            AuthenticateJwt::class,
+            ThrottleAuthRequests::class.':authenticated-api',
+        ]);
+});
