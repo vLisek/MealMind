@@ -3,11 +3,14 @@
 namespace App\Providers;
 
 use App\Exceptions\Auth\InvalidAccessToken;
+use App\Models\TaskRun;
 use App\Models\User;
+use App\Policies\TaskRunPolicy;
 use App\Services\Auth\AuthRateLimits;
 use App\Services\Auth\AuthSessionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -26,6 +29,16 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         AuthRateLimits::register();
+
+        // Authorization (#24). Policies are registered explicitly. There is
+        // intentionally NO Gate::before(): administrators get no blanket
+        // bypass, every administrative ability is a named Gate below.
+        Gate::policy(TaskRun::class, TaskRunPolicy::class);
+
+        Gate::define(
+            'access-admin',
+            fn (User $user): bool => $user->isAdmin()
+        );
 
         Auth::viaRequest(
             'mealmind-jwt',
