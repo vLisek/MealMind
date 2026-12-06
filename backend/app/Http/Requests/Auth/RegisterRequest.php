@@ -58,6 +58,7 @@ class RegisterRequest extends FormRequest
                 'string',
                 'min:'.config('security.password.min_length'),
                 'max:'.config('security.password.max_length'),
+                'not_regex:/\A[\p{Z}\x{0009}-\x{000D}\x{0085}]+\z/u',
                 'confirmed',
             ],
             'password_confirmation' => [

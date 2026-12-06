@@ -211,6 +211,27 @@ class RegistrationTest extends TestCase
                 ],
                 'password',
             ],
+            'password containing only spaces' => [
+                [
+                    'password' => str_repeat(' ', 15),
+                    'password_confirmation' => str_repeat(' ', 15),
+                ],
+                'password',
+            ],
+            'password containing only non-breaking spaces' => [
+                [
+                    'password' => str_repeat("\u{00A0}", 15),
+                    'password_confirmation' => str_repeat("\u{00A0}", 15),
+                ],
+                'password',
+            ],
+            'password containing only mixed unicode whitespace' => [
+                [
+                    'password' => str_repeat(" \t\u{00A0}\u{2003}\u{3000}", 3),
+                    'password_confirmation' => str_repeat(" \t\u{00A0}\u{2003}\u{3000}", 3),
+                ],
+                'password',
+            ],
             'password too long' => [
                 [
                     'password' => str_repeat('a', 129),

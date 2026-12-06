@@ -667,6 +667,11 @@ Zasady:
   recovery codes, challenge) muszą być **odporne na race conditions**
   (atomowe, warunkowe aktualizacje — wzorzec już stosowany dla `TaskRun`).
 - **Sekrety, hasła, tokeny i kody nie są zapisywane w logach.**
+- Raportowanie wyjątków bazodanowych oraz nieoczekiwanych wyjątków
+  endpointów `api/auth/*` wykorzystuje bezpieczny komunikat i typ
+  wyjątku, bez surowych komunikatów, parametrów SQL i stack trace.
+- Mechanizm raportowania jest skonfigurowany w `backend/bootstrap/app.php`
+  i objęty testami automatycznymi.
 - Preferujemy **API Resources** do jawnej serializacji danych (zamiast
   zwracania modeli).
 - Nie stosujemy własnych procedur składowanych, funkcji bazodanowych ani
