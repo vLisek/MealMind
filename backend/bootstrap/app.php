@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\AuthenticateJwt;
+use App\Http\Middleware\EnsureAuthCsrf;
 use App\Http\Middleware\EnsureValidJson;
 use App\Http\Middleware\ThrottleAuthRequests;
 use Illuminate\Auth\AuthenticationException;
@@ -30,14 +31,21 @@ return Application::configure(basePath: dirname(__DIR__))
         // Authentication and throttling must run BEFORE implicit route-model
         // binding. Otherwise an unauthenticated client would get 404 for an
         // unknown UUID but 401 for an existing one, revealing which task ids
-        // exist (#24). Both are listed in this order so the final sequence
-        // is AuthenticateJwt -> ThrottleAuthRequests -> SubstituteBindings.
+        // exist (#24). EnsureAuthCsrf is listed too, because once Throttle
+        // is in the priority list it would otherwise be sorted ahead of the
+        // CSRF check on /api/auth/* and CSRF-failing requests would spend
+        // rate-limit budget. Final sequence: AuthenticateJwt ->
+        // EnsureAuthCsrf -> ThrottleAuthRequests -> SubstituteBindings.
         $middleware->prependToPriorityList(
             before: SubstituteBindings::class,
             prepend: ThrottleAuthRequests::class,
         );
         $middleware->prependToPriorityList(
             before: ThrottleAuthRequests::class,
+            prepend: EnsureAuthCsrf::class,
+        );
+        $middleware->prependToPriorityList(
+            before: EnsureAuthCsrf::class,
             prepend: AuthenticateJwt::class,
         );
     })

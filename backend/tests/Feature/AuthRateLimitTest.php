@@ -70,6 +70,24 @@ class AuthRateLimitTest extends TestCase
         );
     }
 
+    public function test_csrf_failures_do_not_consume_the_login_rate_limit(): void
+    {
+        config([
+            'security.rate_limits.login.attempts' => 1,
+            'security.rate_limits.login_ip.attempts' => 1,
+        ]);
+
+        // No Origin / X-MealMind-CSRF headers: every attempt must be
+        // rejected by the CSRF check (403) and never reach the limiter.
+        foreach (range(1, 3) as $_) {
+            $this->postJson('/api/auth/login', [
+                'email' => 'victim@example.com',
+                'password' => 'irrelevant',
+            ])->assertForbidden()
+                ->assertJsonPath('error.code', 'csrf_failed');
+        }
+    }
+
     public function test_registration_is_rate_limited_by_ip(): void
     {
         config([

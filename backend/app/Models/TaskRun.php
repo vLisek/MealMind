@@ -48,6 +48,7 @@ class TaskRun extends Model
         return [
             'payload' => 'array',
             'result' => 'array',
+            'user_id' => 'integer',
             'attempts' => 'integer',
             'started_at' => 'datetime',
             'finished_at' => 'datetime',
