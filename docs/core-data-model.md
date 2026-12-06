@@ -155,7 +155,7 @@ nie są modyfikowane.
 
 ## Aktualny diagram ERD
 
-Tylko encje zaimplementowane (stan po migracjach #22 i #23).
+Tylko encje zaimplementowane (stan po migracjach #22, #23 i #24).
 Tabele `sessions`, `password_reset_tokens`, `cache*`, `jobs*`
 pochodzą z M01 i są pominięte, poza `task_runs`,
 która jest widoczna dla kontekstu.
@@ -216,12 +216,38 @@ erDiagram
 
     task_runs {
         uuid id PK
+        bigint user_id FK "NULL dla zadań historycznych (M01)"
         varchar status
         json payload
     }
 ```
 
-`task_runs` (M01) nie ma jeszcze powiązania z użytkownikiem — dodaje je #24.
+## Zadania asynchroniczne (`task_runs`)
+
+Tabela z M01 (`2026_12_03_200000_create_task_runs_table`) została
+rozszerzona migracją `2026_12_06_100000_add_user_id_to_task_runs_table`
+(#24). Migracja M01 nie była modyfikowana.
+
+| Kolumna | Typ | Ograniczenia | Uwagi |
+| --- | --- | --- | --- |
+| `user_id` | BIGINT | NULL, FK → `users.id` ON DELETE CASCADE, indeks `task_runs_user_id_index` | **nowe (#24)**; właściciel zadania |
+
+Pozostałe kolumny (`id` UUID, `status`, `payload`, `result`, `error_code`,
+`error_message`, `attempts`, `started_at`, `finished_at`, `created_at`,
+`updated_at`) są bez zmian.
+
+- `user_id` jest **nullable**, bo historyczne zadania demonstracyjne z M01
+  nie mają właściciela. Są zachowane w bazie, ale **nie są dostępne przez
+  API — także dla administratora**.
+- Każde nowe zadanie ma właściciela ustalonego z uwierzytelnionego
+  użytkownika. Kolumna nie jest mass-assignable (`TaskRun` nie ma jej w
+  `#[Fillable]`); ustawia ją relacja `User::taskRuns()->create(...)`.
+- Usunięcie użytkownika usuwa jego zadania (`ON DELETE CASCADE`), spójnie z
+  `auth_sessions` i `user_profiles`. Zadania bez właściciela nie są
+  usuwane.
+- `down()` migracji usuwa klucz obcy i kolumnę; dane zadań (poza
+  właścicielem) zostają.
+- Zasady autoryzacji: [security-contract.md](security-contract.md#autoryzacja-24).
 
 ## Docelowy model M02
 
@@ -236,7 +262,7 @@ erDiagram
     users ||--o| user_profiles : "zaimplementowane (#22)"
     users ||--o{ auth_sessions : "zaimplementowane (#23)"
     auth_sessions ||--o{ auth_refresh_tokens : "zaimplementowane (#23)"
-    users ||--o{ task_runs : "PLANNED #24 (nullable user_id)"
+    users ||--o{ task_runs : "zaimplementowane (#24, nullable user_id)"
     users ||--o| user_two_factors : "PLANNED #26"
     users ||--o{ two_factor_recovery_codes : "PLANNED #26"
     users ||--o{ auth_challenges : "PLANNED #26"
@@ -269,7 +295,7 @@ erDiagram
     }
     task_runs {
         uuid id PK "istnieje (M01)"
-        bigint user_id FK "PLANNED #24, nullable"
+        bigint user_id FK "zaimplementowane (#24), nullable"
     }
     user_two_factors {
         bigint user_id PK, FK "PLANNED #26"
@@ -318,7 +344,7 @@ z kontraktu JWT.
 | --- | --- | --- |
 | #22 | Oliwier | `users` (`role`, `auth_version`, normalizacja e-mail), `user_profiles` — **zaimplementowane** |
 | #23 | Filip | `auth_sessions`, `auth_refresh_tokens` — **zaimplementowane** |
-| #24 | Oliwier | `task_runs.user_id` (nullable, FK) |
+| #24 | Oliwier | `task_runs.user_id` (nullable, FK, ON DELETE CASCADE) — **zaimplementowane** |
 | #25 | Filip | reset hasła korzysta z istniejącej `password_reset_tokens` (bez nowych tabel w kontrakcie) |
 | #26 | Oliwier | `user_two_factors`, `two_factor_recovery_codes`, `auth_challenges` |
 

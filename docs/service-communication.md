@@ -226,6 +226,13 @@ oparte jest więc o typ wyjątku Guzzle 8
 
 ### Tworzenie zadania — `POST /api/tasks`
 
+Wymaga nagłówka `Authorization: Bearer <access_token>` (#24). Właściciel
+zadania jest ustalany z uwierzytelnionego użytkownika; pole `user_id`
+przesłane w treści jest ignorowane. Limit: 10 żądań na minutę na
+użytkownika (`429 too_many_requests` z `Retry-After`). Brak lub
+nieprawidłowy token → `401` (sprawdzane przed walidacją i przed zapisem
+jakiegokolwiek rekordu lub joba).
+
 Żądanie: `{"message": "Hello"}` (ta sama reguła 1–1000 znaków, bez samej
 białej przestrzeni, co w `/echo`). Odpowiedź `202`:
 
@@ -252,8 +259,15 @@ jest wywoływany synchronicznie w kontrolerze.
 
 ### Status zadania — `GET /api/tasks/{id}`
 
-Zawsze HTTP 200 (również dla zadania zakończonego niepowodzeniem — błąd
-zadania nie jest błędem żądania HTTP):
+Wymaga `Authorization: Bearer <access_token>` (#24) i dostępny jest
+wyłącznie dla właściciela zadania. Zadanie cudze, nieistniejące, bez
+właściciela (historyczne z M01) oraz niepoprawny identyfikator dają tę samą
+odpowiedź `404 not_found`. Brak tokena → `401` (nie `404`), także dla
+nieistniejącego UUID. Limit: 60 żądań na minutę na użytkownika.
+
+Dla zadania, do którego użytkownik ma dostęp, zawsze HTTP 200 (również dla
+zadania zakończonego niepowodzeniem — błąd zadania nie jest błędem
+żądania HTTP):
 
 ```json
 {
@@ -337,9 +351,12 @@ w backendzie, które może zostać dokończone przez `queue-worker`).
 
 ## Ograniczenia lokalnej implementacji (demo)
 
-- Trasy `POST /api/tasks`/`GET /api/tasks/{id}` nie mają uwierzytelnienia —
-  UUID nie jest mechanizmem autoryzacji i nie powinny być wystawione
-  publicznie bez dodatkowej kontroli dostępu.
+- Trasy `POST /api/tasks`/`GET /api/tasks/{id}` wymagają uwierzytelnienia
+  Bearer JWT i kontroli własności (#24); UUID nie jest mechanizmem
+  autoryzacji. Frontend (`frontend/src/hooks/useTaskPolling.ts`) nie wysyła
+  jeszcze nagłówka `Authorization` — demonstracja zadań w UI otrzymuje
+  `401` do czasu integracji z uwierzytelnianiem (#29). Polling co ok. 1 s
+  zbliża się też do limitu 60 żądań na minutę dla `GET /api/tasks/{id}`.
 - Brak endpointu ręcznego retry/cancel; nowe żądanie `POST /api/tasks`
   zawsze tworzy nowe zadanie z nowym UUID.
 - Testy PHPUnit weryfikują zachowanie joba i klasyfikację błędów przez
