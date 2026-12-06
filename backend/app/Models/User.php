@@ -87,6 +87,14 @@ class User extends Authenticatable
         return $this->hasMany(AuthSession::class);
     }
 
+    /**
+     * @return HasMany<TaskRun, $this>
+     */
+    public function taskRuns(): HasMany
+    {
+        return $this->hasMany(TaskRun::class);
+    }
+
     public function isAdmin(): bool
     {
         return $this->role === UserRole::Admin;
