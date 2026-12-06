@@ -56,5 +56,10 @@ return [
             'attempts' => 60,
             'decay_seconds' => 60,
         ],
+        // POST /api/tasks - per authenticated user (#24).
+        'tasks_create' => [
+            'attempts' => 10,
+            'decay_seconds' => 60,
+        ],
     ],
 ];

@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * An asynchronous demo task run (currently only the echo task from #9).
@@ -47,10 +48,23 @@ class TaskRun extends Model
         return [
             'payload' => 'array',
             'result' => 'array',
+            'user_id' => 'integer',
             'attempts' => 'integer',
             'started_at' => 'datetime',
             'finished_at' => 'datetime',
         ];
+    }
+
+    /**
+     * The owner of the run. Null for historical (M01) runs. `user_id` is not
+     * mass-assignable: the owner is set only through the relation
+     * (`$user->taskRuns()->create(...)`), never from request data.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
     }
 
     public function isTerminal(): bool

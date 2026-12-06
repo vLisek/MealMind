@@ -9,8 +9,11 @@ bezpieczeństwa dla M02 (Core & Security). Model danych opisuje
 > Issue #22 wprowadziło podstawowy model danych użytkownika i profilu.
 > Issue #23 wprowadziło JWT, sesje, rejestrację, logowanie, rotację
 > refresh tokenów, wylogowanie, CSRF i rate limiting.
-> Autoryzacja zasobów, reset hasła, TOTP oraz integracja frontendowa
-> pozostają w zakresie kolejnych Issues.
+> Issue #24 wprowadziło autoryzację zasobów (Policies, Gates, własność
+> zadań asynchronicznych) i zabezpieczenie `POST /api/tasks` oraz
+> `GET /api/tasks/{id}`.
+> Reset hasła, TOTP oraz integracja frontendowa pozostają w zakresie
+> kolejnych Issues.
 > Znacznik **[M01]** oznacza zachowanie istniejące od M01,
 > a **[#N]** wskazuje Issue odpowiedzialne za dany element.
 
@@ -114,7 +117,8 @@ unikalny zapewnia **maksymalnie jeden niewykorzystany token na sesję**
 - Aktualna sesja jest dostępna przez atrybut żądania
   `mealmind.auth_session`.
 - Laravel Gates i Policies korzystają z użytkownika uwierzytelnionego
-  przez guard API. Szczegółowe reguły autoryzacji wprowadza #24.
+  przez guard API. Reguły autoryzacji wprowadziło #24 (sekcja
+  [Autoryzacja](#autoryzacja-24)).
 - Middleware zwraca błędy uwierzytelniania HTTP 401 w uzgodnionym
   formacie JSON wraz z nagłówkiem `WWW-Authenticate`.
 - Hashowanie nowych haseł: Argon2id (64 MiB pamięci, 4 iteracje, 1 wątek).
@@ -250,6 +254,58 @@ i **BroadcastChannel**. Docelowo preferujemy wspólny origin frontendu i API.
 - Zachowujemy istniejącą kolejkę, retry, backoff i komunikację z Pythonem
   (wzorce opisane w [service-communication.md](service-communication.md)).
 
+### Ustalenia implementacyjne #24
+
+**Standard kontroli własności zasobu.** Każdy prywatny zasób ma
+Policy, a kontroler wywołuje `Gate::authorize('<ability>', $zasób)`.
+Właściciel jest ustalany wyłącznie z uwierzytelnionej tożsamości
+(`$request->user()`), nigdy z treści żądania; relacja `hasMany` ustawia
+klucz obcy, a kolumna właściciela nie jest mass-assignable. Policy
+odmawiające dostępu do cudzego zasobu zwracają
+`Response::denyAsNotFound()`, co daje odpowiedź **identyczną** z
+odpowiedzią dla nieistniejącego zasobu (`404 not_found`, to samo ciało).
+Kod `403 forbidden` jest zarezerwowany dla odmowy dostępu do zasobu lub
+funkcji, której istnienie nie jest tajne (np. Gate `access-admin`).
+
+**Policies i Gates**
+
+- `App\Policies\TaskRunPolicy` (rejestracja jawna w `AppServiceProvider`):
+  `view` — wyłącznie właściciel (zadanie cudze i zadanie bez właściciela
+  → `404`, także dla administratora); `create` — każdy uwierzytelniony
+  użytkownik.
+- Gate `access-admin` (`User::isAdmin()`): jedyna jawnie zdefiniowana
+  zdolność administracyjna. Żaden endpoint jej jeszcze nie używa —
+  #24 dostarcza mechanizm, a nie funkcje administracyjne.
+- **Brak `Gate::before`.** Administrator nie omija Policies; test sprawdza,
+  że nieznana zdolność jest odrzucana także dla niego.
+
+**Kolejność middleware.** Dla tras z route-model binding
+`AuthenticateJwt` i `ThrottleAuthRequests` wykonują się **przed**
+`SubstituteBindings` (priorytet ustawiony w `bootstrap/app.php`). Bez
+tego niezalogowany klient dostawałby `404` dla nieznanego UUID i `401` dla
+istniejącego, czyli mógłby sprawdzać, które identyfikatory zadań istnieją.
+Test `test_guest_cannot_tell_existing_ids_from_unknown_ones` pilnuje tej
+własności.
+
+**Zadania (`task_runs`)**
+
+- Migracja `2026_12_06_100000_add_user_id_to_task_runs_table`:
+  `user_id BIGINT NULL`, FK → `users.id` `ON DELETE CASCADE`, indeks.
+  Usunięcie użytkownika usuwa jego zadania; zadania bez właściciela
+  zostają w bazie, ale są niedostępne przez API.
+- `POST /api/tasks` wymaga Bearer JWT, a limiter `tasks-create`
+  (10 / minutę na użytkownika) obowiązuje po uwierzytelnieniu.
+  Pole `user_id` przesłane w treści jest ignorowane.
+- `GET /api/tasks/{id}` wymaga Bearer JWT i podlega limitowi
+  `authenticated-api` (60 / minutę na użytkownika).
+- Odpowiedź o zadaniu nie zawiera `user_id` ani `payload`.
+- Zapis rekordu i dispatch joba pozostają w jednej transakcji, a zapisy
+  stanu zadania w jobie — atomowe i warunkowe (bez zmian względem M01).
+  Job `RunEchoTask` nie zależy od właściciela, więc nadal przetwarza także
+  historyczne zadania.
+- Ograniczenie nadużyć kolejki w #24 to wyłącznie limit żądań. Limit
+  liczby jednocześnie aktywnych zadań na użytkownika nie został wprowadzony.
+
 ## Resetowanie hasła (#25)
 
 - Wykorzystujemy istniejący **Laravel Password Broker** i tabelę
@@ -319,8 +375,8 @@ i **BroadcastChannel**. Docelowo preferujemy wspólny origin frontendu i API.
 | --- | --- | --- | --- |
 | GET | `/api/health` | M01 | zaimplementowany |
 | GET | `/api/status` | M01 | zaimplementowany |
-| POST | `/api/tasks` | #24 (zabezpieczenie) | istnieje [M01], bez uwierzytelniania |
-| GET | `/api/tasks/{id}` | #24 (zabezpieczenie) | istnieje [M01], bez uwierzytelniania |
+| POST | `/api/tasks` | #24 | zaimplementowany [M01], zabezpieczony [#24] (Bearer, limit 10/min) |
+| GET | `/api/tasks/{id}` | #24 | zaimplementowany [M01], zabezpieczony [#24] (Bearer, tylko właściciel) |
 | POST | `/api/auth/register` | #23 | zaimplementowany |
 | POST | `/api/auth/login` | #23 | zaimplementowany (TOTP w #26) |
 | POST | `/api/auth/refresh` | #23 | zaimplementowany |
@@ -567,6 +623,13 @@ Reprezentacja **nigdy** nie zawiera `password`, `remember_token`,
   ustalany z uwierzytelnionego użytkownika. Cudze zadanie lub zadanie bez
   właściciela → `404 not_found`. Zachowanie semantyki z M01
   (`GET` zawsze 200 dla znalezionego zadania, także `failed`).
+- **Błędy `POST /api/tasks`:** `401` (`unauthenticated`, `invalid_token`,
+  `token_expired`, `session_revoked`, `session_expired`; sprawdzane przed
+  walidacją), `422 validation_failed`, `429 too_many_requests`.
+- **Błędy `GET /api/tasks/{id}`:** `401` (jak wyżej), `404 not_found` (zadanie
+  nieistniejące, cudze, bez właściciela lub niepoprawny identyfikator —
+  identyczna odpowiedź), `429 too_many_requests`.
+- `POST` zwraca `202` z `{"data": {"id", "status"}}` (jak w M01).
 
 ## Katalog kodów błędów
 
@@ -584,9 +647,9 @@ Reprezentacja **nigdy** nie zawiera `password`, `remember_token`,
 | 401 | `invalid_challenge` | Nieprawidłowy challenge TOTP | planowany [#26] |
 | 401 | `challenge_expired` | Challenge TOTP wygasł | planowany [#26] |
 | 401 | `invalid_two_factor_code` | Zły kod TOTP lub odzyskiwania | planowany [#26] |
-| 403 | `forbidden` | Brak uprawnień | format zaimplementowany [#23]; Policies w #24 |
+| 403 | `forbidden` | Brak uprawnień (np. Gate `access-admin`) | zaimplementowany [#23], Policies i Gates [#24] |
 | 403 | `csrf_failed` | Nieudana kontrola CSRF | zaimplementowany [#23] |
-| 404 | `not_found` | Nieznana trasa lub zasób | zaimplementowany [M01] |
+| 404 | `not_found` | Nieznana trasa lub zasób, także cudzy zasób prywatny (ta sama odpowiedź) | zaimplementowany [M01], odmowy Policies [#24] |
 | 405 | `method_not_allowed` | Metoda niedozwolona | zaimplementowany [M01] |
 | 409 | `two_factor_already_enabled` | TOTP już aktywne | planowany [#26] |
 | 422 | `validation_failed` | Błąd walidacji (z `error.details`) | zaimplementowany [M01] |
@@ -626,8 +689,15 @@ kodu.
 - Nieznane refresh tokeny podlegają zastępczemu limitowi według IP.
 - Limiter `authenticated-api` jest uruchamiany po `AuthenticateJwt`.
 - Odpowiedź 429 zawiera kod `too_many_requests` i nagłówek `Retry-After`.
-- Limity endpointów resetowania hasła, TOTP i zadań pozostają
-  w zakresie odpowiednio #25, #26 i #24.
+- Limiter `tasks-create` (#24) jest kluczowany użytkownikiem
+  (`user:<id>`), a nie adresem IP, i działa po `AuthenticateJwt`.
+  Konfiguracja: `security.rate_limits.tasks_create`.
+- Limity endpointów resetowania hasła i TOTP pozostają w zakresie
+  odpowiednio #25 i #26.
+- **Znane ryzyko (do uzgodnienia z frontendem, #29):** demonstracyjny polling
+  `useTaskPolling.ts` odpytuje `GET /api/tasks/{id}` co ok. 1 s, a limit
+  dla tego endpointu wynosi 60 / minutę na użytkownika, więc długo trwające
+  zadanie może wyczerpać limit.
 
 | Grupa | Endpointy | Klucz limitu | Limit początkowy |
 | --- | --- | --- | --- |

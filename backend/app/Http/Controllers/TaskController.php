@@ -8,6 +8,7 @@ use App\Jobs\RunEchoTask;
 use App\Models\TaskRun;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class TaskController extends Controller
 {
@@ -29,7 +30,10 @@ class TaskController extends Controller
         // "internal_error" envelope - no row is left behind pretending a
         // task is running.
         $taskRun = DB::transaction(function () use ($request) {
-            $taskRun = TaskRun::create([
+            // The owner comes from the authenticated identity only, via the
+            // relation (user_id is not mass-assignable and is never read
+            // from the request body).
+            $taskRun = $request->user()->taskRuns()->create([
                 'status' => TaskRun::STATUS_QUEUED,
                 'payload' => ['message' => $request->validated('message')],
             ]);
@@ -61,6 +65,10 @@ class TaskController extends Controller
      */
     public function show(TaskRun $task): TaskRunResource
     {
+        // Someone else's run and a historical run without an owner are both
+        // answered with the same 404 as an unknown UUID (see TaskRunPolicy).
+        Gate::authorize('view', $task);
+
         return new TaskRunResource($task);
     }
 }

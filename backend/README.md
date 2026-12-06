@@ -28,7 +28,12 @@ oraz uwierzytelnianie JWT (#23): rejestrację, logowanie, odnowienie
 sesji, wylogowanie, endpoint aktualnego użytkownika, rotację refresh
 tokenów, wykrywanie replay, CSRF i rate limiting.
 
-Autoryzacja zasobów (#24), resetowanie hasła (#25), TOTP (#26)
+Wprowadzono autoryzację zasobów (#24): Laravel Policies i Gates,
+kontrolę własności zadań asynchronicznych oraz zabezpieczenie
+`POST /api/tasks` i `GET /api/tasks/{id}` (Bearer JWT, limit tworzenia
+zadań).
+
+Resetowanie hasła (#25), TOTP (#26)
 oraz funkcjonalności biznesowe pozostają w zakresie kolejnych zadań.
 
 ## Wymagania
@@ -144,6 +149,34 @@ Chronione endpointy korzystają z middleware `AuthenticateJwt`.
 Aktualny użytkownik jest dostępny przez `Auth::user()` oraz
 `$request->user()`. Middleware `ThrottleAuthRequests` zapewnia
 limitowanie żądań zgodne z centralną konfiguracją.
+
+### Autoryzacja zasobów i zadania (#24)
+
+| Metoda | Endpoint | Uwierzytelnianie | Limit |
+| --- | --- | --- | --- |
+| POST | `/api/tasks` | Bearer JWT | 10 / minutę na użytkownika |
+| GET | `/api/tasks/{id}` | Bearer JWT, tylko właściciel | 60 / minutę na użytkownika |
+
+- Kontrola własności: `App\Policies\TaskRunPolicy`; kontroler wywołuje
+  `Gate::authorize('view', $task)`. Cudze zadanie, zadanie bez właściciela i
+  nieistniejący UUID zwracają identyczne `404 not_found`.
+- Administrator **nie omija** Policies (brak `Gate::before`). Jedyną jawną
+  zdolnością administracyjną jest Gate `access-admin`.
+- Właściciela zadania ustala `$request->user()`, nigdy treść żądania.
+  Historyczne zadania z M01 mają `user_id = NULL` i są niedostępne przez API.
+- Limit tworzenia zadań: `config/security.php` → `rate_limits.tasks_create`.
+- `AuthenticateJwt` i `ThrottleAuthRequests` wykonują się przed
+  route-model binding (priorytet w `bootstrap/app.php`) — dlatego zmiana
+  tego pliku wymaga przebudowy obrazu (patrz „Automatyczne odświeżanie
+  kodu”).
+
+Testy autoryzacji i izolacji danych:
+
+```bash
+docker compose exec backend php artisan test --filter='AuthorizationPolicyTest|TaskAuthorizationTest|TaskRunMigrationTest|TaskApiTest'
+```
+
+Zasady opisuje [kontrakt bezpieczeństwa](../docs/security-contract.md#autoryzacja-24).
 
 ## Migracje
 
@@ -282,7 +315,9 @@ politykę ponowień opisano w
 
 Migracja `task_runs` (model `App\Models\TaskRun`) przechowuje stan
 każdego zadania demonstracyjnego — UUID, status, payload, wynik,
-kod/komunikat błędu, liczbę prób oraz znaczniki czasu.
+kod/komunikat błędu, liczbę prób oraz znaczniki czasu. Od #24 zadanie ma
+też właściciela (`user_id`, nullable dla zadań historycznych); endpointy
+zadań wymagają uwierzytelnienia — patrz „Autoryzacja zasobów i zadania”.
 
 ## Endpointy kontrolne
 

@@ -2,13 +2,15 @@
 
 namespace App\Http\Requests;
 
+use App\Models\TaskRun;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreTaskRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        return $this->user() !== null
+            && $this->user()->can('create', TaskRun::class);
     }
 
     /**

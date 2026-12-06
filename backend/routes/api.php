@@ -27,8 +27,18 @@ Route::get('/status', function () {
 });
 
 // Demo async task endpoints (#9): queue an echo task and poll its state.
-Route::post('/tasks', [TaskController::class, 'store']);
-Route::get('/tasks/{task}', [TaskController::class, 'show']);
+// Protected (#24): Bearer JWT required, the owner is the authenticated user.
+Route::post('/tasks', [TaskController::class, 'store'])
+    ->middleware([
+        AuthenticateJwt::class,
+        ThrottleAuthRequests::class.':tasks-create',
+    ]);
+
+Route::get('/tasks/{task}', [TaskController::class, 'show'])
+    ->middleware([
+        AuthenticateJwt::class,
+        ThrottleAuthRequests::class.':authenticated-api',
+    ]);
 
 Route::prefix('auth')->group(function () {
     Route::post('/register', RegisterController::class)

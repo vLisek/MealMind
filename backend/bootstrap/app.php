@@ -1,11 +1,15 @@
 <?php
 
+use App\Http\Middleware\AuthenticateJwt;
+use App\Http\Middleware\EnsureAuthCsrf;
 use App\Http\Middleware\EnsureValidJson;
+use App\Http\Middleware\ThrottleAuthRequests;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -23,6 +27,27 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->api(prepend: [
             EnsureValidJson::class,
         ]);
+
+        // Authentication and throttling must run BEFORE implicit route-model
+        // binding. Otherwise an unauthenticated client would get 404 for an
+        // unknown UUID but 401 for an existing one, revealing which task ids
+        // exist (#24). EnsureAuthCsrf is listed too, because once Throttle
+        // is in the priority list it would otherwise be sorted ahead of the
+        // CSRF check on /api/auth/* and CSRF-failing requests would spend
+        // rate-limit budget. Final sequence: AuthenticateJwt ->
+        // EnsureAuthCsrf -> ThrottleAuthRequests -> SubstituteBindings.
+        $middleware->prependToPriorityList(
+            before: SubstituteBindings::class,
+            prepend: ThrottleAuthRequests::class,
+        );
+        $middleware->prependToPriorityList(
+            before: ThrottleAuthRequests::class,
+            prepend: EnsureAuthCsrf::class,
+        );
+        $middleware->prependToPriorityList(
+            before: EnsureAuthCsrf::class,
+            prepend: AuthenticateJwt::class,
+        );
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // Prevent credentials and SQL bindings from leaking into logs.
@@ -140,6 +165,15 @@ return Application::configure(basePath: dirname(__DIR__))
                 403 => [
                     'code' => 'forbidden',
                     'message' => 'Access is forbidden.',
+                ],
+                // A policy denying with Response::denyAsNotFound() (#24)
+                // arrives here as a plain HttpException(404), not as a
+                // NotFoundHttpException. It must render exactly like an
+                // unknown route/resource so a denied resource cannot be told
+                // apart from a missing one.
+                404 => [
+                    'code' => 'not_found',
+                    'message' => 'The requested resource was not found.',
                 ],
                 429 => [
                     'code' => 'too_many_requests',

@@ -81,6 +81,15 @@ class AuthRateLimits
                 'user:'.$request->user()->getAuthIdentifier()
             );
         });
+
+        // Keyed by the authenticated user, not the IP: must run after
+        // AuthenticateJwt.
+        RateLimiter::for('tasks-create', function (Request $request) {
+            return self::limit(
+                'tasks_create',
+                'user:'.$request->user()->getAuthIdentifier()
+            );
+        });
     }
 
     private static function limit(
