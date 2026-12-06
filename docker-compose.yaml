@@ -25,6 +25,12 @@ x-laravel: &laravel
     FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
     PYTHON_SERVICE_URL: ${PYTHON_SERVICE_URL:-http://python-service:8000}
     PYTHON_SERVICE_TIMEOUT: ${PYTHON_SERVICE_TIMEOUT:-5}
+    JWT_SECRET: ${JWT_SECRET:-}
+    JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
+    AUTH_SESSION_TTL_SECONDS: ${AUTH_SESSION_TTL_SECONDS:-604800}
+    ARGON_MEMORY: ${ARGON_MEMORY:-65536}
+    ARGON_TIME: ${ARGON_TIME:-4}
+    ARGON_THREADS: ${ARGON_THREADS:-1}
   volumes:
     - ./backend/app:/app/app
     - ./backend/config:/app/config

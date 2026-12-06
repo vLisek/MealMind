@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use RuntimeException;
 use Tests\TestCase;
@@ -77,6 +79,61 @@ class ApiErrorHandlingTest extends TestCase
                     'code' => 'internal_error',
                     'message' => 'An unexpected error occurred.',
                 ],
+            ]);
+    }
+
+    public function test_database_exception_does_not_log_sensitive_bindings(): void
+    {
+        Log::spy();
+
+        Route::get('/api/_test/database-error', function () {
+            throw new QueryException(
+                'pgsql',
+                'select * from users where password = ?',
+                ['sensitive-test-value'],
+                new RuntimeException('Sensitive database error.')
+            );
+        });
+
+        $this->getJson('/api/_test/database-error')
+            ->assertInternalServerError()
+            ->assertExactJson([
+                'error' => [
+                    'code' => 'internal_error',
+                    'message' => 'An unexpected error occurred.',
+                ],
+            ]);
+
+        Log::shouldHaveReceived('error')
+            ->once()
+            ->with('Security-sensitive operation failed.', [
+                'exception_type' => QueryException::class,
+            ]);
+    }
+
+    public function test_auth_exception_does_not_log_sensitive_message(): void
+    {
+        Log::spy();
+
+        Route::get('/api/auth/_test/error', function () {
+            throw new RuntimeException(
+                'Sensitive authentication value.'
+            );
+        });
+
+        $this->getJson('/api/auth/_test/error')
+            ->assertInternalServerError()
+            ->assertExactJson([
+                'error' => [
+                    'code' => 'internal_error',
+                    'message' => 'An unexpected error occurred.',
+                ],
+            ]);
+
+        Log::shouldHaveReceived('error')
+            ->once()
+            ->with('Security-sensitive operation failed.', [
+                'exception_type' => RuntimeException::class,
             ]);
     }
 

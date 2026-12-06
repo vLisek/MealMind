@@ -1,14 +1,17 @@
 # Podstawowy model danych (Core Data Model)
 
-Dokument opisuje model danych użytkownika i profilu wprowadzony w Issue #22
-(M02 — Core & Security) oraz docelowy model danych całego M02.
+Dokument opisuje model danych użytkownika i profilu wprowadzony w Issue #22,
+model sesji i refresh tokenów wprowadzony w Issue #23 oraz docelowy
+model danych całego M02 (Core & Security).
 Kontrakt bezpieczeństwa opisuje osobny dokument:
 [security-contract.md](security-contract.md).
 
-> **Stan implementacji.** Sekcje „Aktualny model” opisują to, co jest
-> zaimplementowane w migracjach z #22. Sekcja „Docelowy model M02” opisuje
-> encje, które pojawią się dopiero w kolejnych Issues — są one wyraźnie
-> oznaczone jako niezaimplementowane.
+> **Stan implementacji.** Sekcje „Aktualny model” opisują schemat bazy
+> danych zaimplementowany w migracjach z #22 i #23.
+> Sekcja „Docelowy model M02” przedstawia zarówno istniejące encje,
+> jak i planowane rozszerzenia oznaczone jako `PLANNED`.
+> Implementacja tabel sesji, refresh tokenów i mechanizmu
+> uwierzytelniania JWT w #23 została zakończona.
 
 ## Spis treści
 
@@ -152,13 +155,16 @@ nie są modyfikowane.
 
 ## Aktualny diagram ERD
 
-Tylko encje zaimplementowane (stan po #22). Tabele `sessions`,
-`password_reset_tokens`, `cache*`, `jobs*` pochodzą z M01 i są pominięte,
-poza `task_runs`, która jest widoczna dla kontekstu.
+Tylko encje zaimplementowane (stan po migracjach #22 i #23).
+Tabele `sessions`, `password_reset_tokens`, `cache*`, `jobs*`
+pochodzą z M01 i są pominięte, poza `task_runs`,
+która jest widoczna dla kontekstu.
 
 ```mermaid
 erDiagram
     users ||--o| user_profiles : "1:1 (CASCADE)"
+    users ||--o{ auth_sessions : "1:N (CASCADE)"
+    auth_sessions ||--o{ auth_refresh_tokens : "1:N (CASCADE)"
 
     users {
         bigint id PK
@@ -189,6 +195,25 @@ erDiagram
         timestamptz updated_at "NOT NULL"
     }
 
+    auth_sessions {
+        uuid id PK
+        bigint user_id FK
+        bigint auth_version
+        timestamptz created_at
+        timestamptz expires_at
+        timestamptz last_refreshed_at
+        timestamptz revoked_at
+        varchar revocation_reason
+    }
+
+    auth_refresh_tokens {
+        bigint id PK
+        uuid session_id FK
+        char64 token_hash UK "SHA-256"
+        timestamptz created_at
+        timestamptz used_at
+    }
+
     task_runs {
         uuid id PK
         varchar status
@@ -200,16 +225,17 @@ erDiagram
 
 ## Docelowy model M02
 
-Poniższy diagram pokazuje model po zakończeniu M02. Encje oznaczone
-`PLANNED` **nie są jeszcze zaimplementowane** — to uzgodniony kontrakt,
-a nie istniejący schemat. Szczegóły kolumn i zasad działania:
+Poniższy diagram pokazuje docelowy model po zakończeniu M02.
+Uwzględnia encje zaimplementowane w #22 i #23 oraz planowane
+rozszerzenia. Encje oznaczone `PLANNED` nie są jeszcze częścią
+istniejącego schematu. Szczegóły kolumn i zasad działania:
 [security-contract.md](security-contract.md).
 
 ```mermaid
 erDiagram
     users ||--o| user_profiles : "zaimplementowane (#22)"
-    users ||--o{ auth_sessions : "PLANNED #23"
-    auth_sessions ||--o{ auth_refresh_tokens : "PLANNED #23"
+    users ||--o{ auth_sessions : "zaimplementowane (#23)"
+    auth_sessions ||--o{ auth_refresh_tokens : "zaimplementowane (#23)"
     users ||--o{ task_runs : "PLANNED #24 (nullable user_id)"
     users ||--o| user_two_factors : "PLANNED #26"
     users ||--o{ two_factor_recovery_codes : "PLANNED #26"
@@ -225,7 +251,7 @@ erDiagram
         bigint user_id PK, FK
     }
     auth_sessions {
-        uuid id PK "PLANNED #23"
+        uuid id PK "zaimplementowane (#23)"
         bigint user_id FK
         bigint auth_version
         timestamptz created_at
@@ -235,7 +261,7 @@ erDiagram
         varchar revocation_reason
     }
     auth_refresh_tokens {
-        bigint id PK "PLANNED #23"
+        bigint id PK "zaimplementowane (#23)"
         uuid session_id FK
         char64 token_hash UK "SHA-256"
         timestamptz created_at
@@ -274,9 +300,13 @@ erDiagram
     }
 ```
 
-Dodatkowo #23 doda częściowy indeks unikalny gwarantujący maksymalnie jeden
-niewykorzystany refresh token na sesję
+W #23 zaimplementowano częściowy indeks unikalny
+`auth_refresh_tokens_one_unused_per_session`, gwarantujący maksymalnie
+jeden niewykorzystany refresh token na sesję
 (`UNIQUE (session_id) WHERE used_at IS NULL`).
+
+Poprawność działania indeksu została potwierdzona testami automatycznymi
+w `AuthSessionTest`.
 
 Uwaga terminologiczna: istniejąca tabela `sessions` (M01) to sesje webowe
 Laravela (`SESSION_DRIVER=database`) i **nie** ma związku z `auth_sessions`
@@ -287,7 +317,7 @@ z kontraktu JWT.
 | Issue | Osoba | Migracje |
 | --- | --- | --- |
 | #22 | Oliwier | `users` (`role`, `auth_version`, normalizacja e-mail), `user_profiles` — **zaimplementowane** |
-| #23 | Filip | `auth_sessions`, `auth_refresh_tokens` |
+| #23 | Filip | `auth_sessions`, `auth_refresh_tokens` — **zaimplementowane** |
 | #24 | Oliwier | `task_runs.user_id` (nullable, FK) |
 | #25 | Filip | reset hasła korzysta z istniejącej `password_reset_tokens` (bez nowych tabel w kontrakcie) |
 | #26 | Oliwier | `user_two_factors`, `two_factor_recovery_codes`, `auth_challenges` |

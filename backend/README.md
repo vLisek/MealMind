@@ -23,8 +23,13 @@ endpointy `POST /api/tasks` i `GET /api/tasks/{id}`. Szczegóły
 kontraktu opisano w
 [docs/service-communication.md](../docs/service-communication.md).
 
-Funkcjonalności biznesowe, uwierzytelnianie i modele domenowe
-będą implementowane w kolejnych zadaniach.
+Zaimplementowano podstawowy model danych użytkownika i profilu (#22)
+oraz uwierzytelnianie JWT (#23): rejestrację, logowanie, odnowienie
+sesji, wylogowanie, endpoint aktualnego użytkownika, rotację refresh
+tokenów, wykrywanie replay, CSRF i rate limiting.
+
+Autoryzacja zasobów (#24), resetowanie hasła (#25), TOTP (#26)
+oraz funkcjonalności biznesowe pozostają w zakresie kolejnych zadań.
 
 ## Wymagania
 
@@ -78,9 +83,67 @@ Zmienna `FRONTEND_URL` (domyślnie `http://localhost:5173`)
 określa jedyny dozwolony origin dla żądań `api/*`, zgodnie
 z konfiguracją w `backend/config/cors.php`.
 
-Po zmianie `FRONTEND_URL` należy zrestartować kontener backendu
-(`docker compose restart backend`), ponieważ plik konfiguracyjny
-jest odczytywany przy starcie aplikacji.
+Po zmianie `FRONTEND_URL` w głównym pliku `.env` należy odtworzyć
+kontenery, aby Docker Compose przekazał nowe zmienne środowiskowe:
+
+```bash
+docker compose up -d --force-recreate backend queue-worker
+```
+
+### JWT i bezpieczeństwo
+
+Wymagane zmienne w głównym pliku `.env`:
+
+| Zmienna | Wartość domyślna / opis |
+| --- | --- |
+| `JWT_SECRET` | 32 losowe bajty zapisane jako 64 małe znaki szesnastkowe |
+| `JWT_ACCESS_TTL_SECONDS` | `900` |
+| `AUTH_SESSION_TTL_SECONDS` | `604800` |
+| `ARGON_MEMORY` | `65536` |
+| `ARGON_TIME` | `4` |
+| `ARGON_THREADS` | `1` |
+
+Własny sekret JWT można wygenerować w PowerShellu:
+
+```powershell
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$bytes = New-Object byte[] 32
+$rng.GetBytes($bytes)
+$secret = -join ($bytes | ForEach-Object { $_.ToString("x2") })
+$rng.Dispose()
+Set-Clipboard -Value $secret
+Remove-Variable secret, bytes, rng
+```
+
+Wygenerowany sekret należy wkleić jako wartość `JWT_SECRET`
+w lokalnym pliku `.env`, a następnie wyczyścić schowek.
+Nie wolno commitować rzeczywistego sekretu ani udostępniać go w logach.
+
+Sekret JWT musi być niezależny od `APP_KEY`.
+
+Po zmianie konfiguracji środowiskowej:
+
+```bash
+docker compose up -d --force-recreate backend queue-worker
+```
+
+### Endpointy uwierzytelniania
+
+| Metoda | Endpoint | Uwierzytelnianie |
+| --- | --- | --- |
+| POST | `/api/auth/register` | publiczny |
+| POST | `/api/auth/login` | e-mail, hasło, CSRF |
+| POST | `/api/auth/refresh` | refresh cookie, CSRF |
+| POST | `/api/auth/logout` | refresh cookie, CSRF |
+| GET | `/api/auth/me` | Bearer JWT |
+
+Szczegółowe formaty żądań, odpowiedzi, błędów oraz limity opisano
+w [kontrakcie bezpieczeństwa](../docs/security-contract.md).
+
+Chronione endpointy korzystają z middleware `AuthenticateJwt`.
+Aktualny użytkownik jest dostępny przez `Auth::user()` oraz
+`$request->user()`. Middleware `ThrottleAuthRequests` zapewnia
+limitowanie żądań zgodne z centralną konfiguracją.
 
 ## Migracje
 
@@ -116,7 +179,16 @@ docker compose exec backend php artisan test
 docker compose exec backend php vendor/bin/pint --test
 ```
 
-Testy uruchamiamy sekwencyjnie.
+Zestaw testów uruchamiamy sekwencyjnie.
+
+`RefreshConcurrencyTest` uruchamia dwa niezależne procesy PHP
+i weryfikuje współbieżną rotację refresh tokena na PostgreSQL.
+Test wymaga rzeczywistych blokad bazodanowych i korzysta wyłącznie
+z bazy `mealmind_test`.
+
+Zakres testów uwierzytelniania obejmuje również JWT, hashowanie,
+rejestrację, logowanie, cookies, CSRF, rate limiting, wylogowanie,
+wykrywanie replay oraz unieważnianie wszystkich sesji użytkownika.
 
 W przypadku wykrycia zbuforowanej konfiguracji Laravel:
 

@@ -4,12 +4,15 @@ Dokument jest samodzielnym źródłem informacji o zatwierdzonych decyzjach
 bezpieczeństwa dla M02 (Core & Security). Model danych opisuje
 [core-data-model.md](core-data-model.md).
 
-> **Jak czytać ten dokument.** Kontrakt opisuje stan **docelowy** M02.
-> W ramach #22 zaimplementowano wyłącznie model danych (`role`,
-> `auth_version`, profil, normalizację e-mail). Wszystko pozostałe
-> (JWT, sesje, CSRF, TOTP, reset hasła, Policies) jest zaimplementowane
-> w kolejnych Issues. Znacznik **[M01]** oznacza zachowanie istniejące,
-> **[#N]** — zachowanie, które wprowadzi Issue o tym numerze.
+> **Jak czytać ten dokument.** Kontrakt opisuje docelowy stan M02
+> oraz aktualny stan jego implementacji.
+> Issue #22 wprowadziło podstawowy model danych użytkownika i profilu.
+> Issue #23 wprowadziło JWT, sesje, rejestrację, logowanie, rotację
+> refresh tokenów, wylogowanie, CSRF i rate limiting.
+> Autoryzacja zasobów, reset hasła, TOTP oraz integracja frontendowa
+> pozostają w zakresie kolejnych Issues.
+> Znacznik **[M01]** oznacza zachowanie istniejące od M01,
+> a **[#N]** wskazuje Issue odpowiedzialne za dany element.
 
 ## Spis treści
 
@@ -66,7 +69,7 @@ Nie wprowadzamy płatnych usług ani zależności.
 - Rejestracja **nie** loguje automatycznie.
 - Podczas **każdego chronionego żądania** backend sprawdza: JWT, stan sesji
   (nie unieważniona, nie wygasła), istnienie użytkownika oraz zgodność
-  `auth_version` (z JWT/sesji z wartością w `users`).
+  `auth_version` przechowywanego w sesji z aktualną wartością w `users`.
 
 ### Refresh token
 
@@ -80,7 +83,7 @@ Nie wprowadzamy płatnych usług ani zależności.
 - Przy utracie odpowiedzi po skutecznej rotacji dopuszczamy konieczność
   ponownego zalogowania — nie osłabiamy wykrywania replay.
 
-### Docelowe tabele (implementowane w #23 — **jeszcze nie istnieją**)
+### Tabele sesji i refresh tokenów (zaimplementowane w #23)
 
 `auth_sessions`: `id` UUID PK, `user_id` FK (indeks), `auth_version`,
 `created_at`, `expires_at`, `last_refreshed_at`, `revoked_at`,
@@ -91,24 +94,92 @@ Nie wprowadzamy płatnych usług ani zależności.
 unikalny zapewnia **maksymalnie jeden niewykorzystany token na sesję**
 (`UNIQUE (session_id) WHERE used_at IS NULL`).
 
+### Ustalenia implementacyjne #23
+
+- Biblioteka JWT: `lcobucci/jwt` (`^5.7`), licencja BSD-3-Clause.
+- Algorytm podpisu: HS256.
+- Issuer: `mealmind`.
+- Audience: `mealmind-api`.
+- Typ access tokena: `at+jwt`.
+- Klucz `JWT_SECRET`: 32 losowe bajty zapisane jako 64 znaki szesnastkowe, niezależny od `APP_KEY`.
+- Konfiguracja bezpieczeństwa: `backend/config/security.php`.
+- Uwierzytelnianie API wykorzystuje guard `api` ze sterownikiem
+  `mealmind-jwt`, zarejestrowanym w `AppServiceProvider`.
+- Chronione endpointy korzystają z middleware
+  `App\Http\Middleware\AuthenticateJwt`.
+- Middleware akceptuje access token wyłącznie z nagłówka Authorization
+  w schemacie Bearer. Nie korzysta z sesji webowych ani parametrów URL.
+- Uwierzytelniony użytkownik jest dostępny przez `Auth::user()`,
+  `Auth::id()` oraz `$request->user()`.
+- Aktualna sesja jest dostępna przez atrybut żądania
+  `mealmind.auth_session`.
+- Laravel Gates i Policies korzystają z użytkownika uwierzytelnionego
+  przez guard API. Szczegółowe reguły autoryzacji wprowadza #24.
+- Middleware zwraca błędy uwierzytelniania HTTP 401 w uzgodnionym
+  formacie JSON wraz z nagłówkiem `WWW-Authenticate`.
+- Hashowanie nowych haseł: Argon2id (64 MiB pamięci, 4 iteracje, 1 wątek).
+- Obsługa haseł jest realizowana przez `App\Services\Auth\PasswordService`.
+- Dozwolone algorytmy weryfikacji istniejących haseł: bcrypt i Argon2id.
+- Nowe hasła są hashowane wyłącznie za pomocą Argon2id.
+- Metoda `verify()` sprawdza hasło bez modyfikowania bazy danych.
+- Metoda `verifyForLogin()` sprawdza hasło i aktualizuje nieaktualny hash,
+  zwracając zweryfikowany model użytkownika lub `null`.
+- Migracja hasha odbywa się po poprawnej weryfikacji hasła, z kontrolą
+  aktualności hasha oraz `auth_version` w transakcji.
+- Migracja algorytmu hashowania nie zwiększa `auth_version`.
+- Dla bcrypt odrzucamy hasła przekraczające 72 bajty oraz zawierające
+  bajt NUL. Nie obcinamy haseł automatycznie.
+- Użytkownicy posiadający starsze hasła bcrypt przekraczające 72 bajty
+  wymagają resetowania hasła.
+- Globalna weryfikacja algorytmu hashowania pozostaje włączona.
+- `auth_version` przechowywane w sesji jest porównywane z aktualną wartością w `users`. Nie wymaga dodatkowego claimu w JWT.
+- Usunięcie użytkownika usuwa jego sesje, a usunięcie sesji usuwa powiązaną historię refresh tokenów (`ON DELETE CASCADE`).
+- Modele `AuthSession` i `AuthRefreshToken` nie pozwalają na mass assignment.
+- Operacje transakcyjne wykorzystują wspólną kolejność blokowania rekordów: `users` → `auth_sessions` → `auth_refresh_tokens`.
+- Ustalona kolejność blokad obowiązuje również podczas późniejszej
+  integracji resetowania hasła (#25) i TOTP (#26).
+- Wspólna usługa unieważniania poświadczeń:
+  `App\Services\Auth\CredentialInvalidationService`.
+- Metoda `invalidateAll(int $userId, string $reason)` zwiększa
+  `auth_version` i unieważnia wszystkie nieodwołane sesje użytkownika
+  w ramach transakcji.
+- Obsługiwane powody: `password_reset`, `two_factor_enabled`,
+  `two_factor_disabled`.
+- Usługa zachowuje historię refresh tokenów oraz wcześniejsze
+  powody unieważnienia sesji.
+- W #25 i #26 usługa musi zostać wywołana wewnątrz wspólnej
+  transakcji obejmującej zmianę hasła lub konfiguracji TOTP.
+  Rekord użytkownika musi zostać zablokowany jako pierwszy.
+- `LoginService::verifyCredentials()` weryfikuje pierwszy składnik
+  uwierzytelniania i nie wydaje tokenów ani nie tworzy sesji.
+- W #26 po weryfikacji hasła należy sprawdzić stan TOTP przed
+  wydaniem sesji. Aktywny TOTP wymaga wydania challenge zamiast JWT.
+- W #26 wydanie sesji po poprawnej weryfikacji drugiego składnika
+  musi uwzględniać aktualność challenge oraz `auth_version`.
+- W #26 należy również zastąpić tymczasową wartość `false` pola
+  `two_factor_enabled` w `UserResource` rzeczywistym stanem TOTP.
+
+Powyższe ustalenia opisują implementację #23 oraz punkty integracji
+dla kolejnych Issues. Resetowanie hasła, TOTP i autoryzacja zasobów
+nie są częścią implementacji #23.
+
 ## Hasła
 
 - Długość: **minimum 15, maksimum 128 znaków**.
 - **Bez** sztucznych wymagań dotyczących znaków specjalnych.
 - **Bez cichego obcinania** haseł (zbyt długie hasło jest odrzucane
   błędem walidacji).
-- Preferowany algorytm: **Argon2id**, po sprawdzeniu kompatybilności i z
-  zachowaniem obsługi istniejących hashy (decyzja i konfiguracja w #23).
-- **Stan obecny [M01/#22]:** model `User` rzutuje `password` na `hashed`
-  (domyślny sterownik Laravela — bcrypt). Aplikacja nie ma własnego
-  `config/hashing.php`, ale Laravel 13 dostarcza domyślną konfigurację
-  hashowania na poziomie frameworka
-  (`vendor/laravel/framework/config/hashing.php`), która jest scalana z
-  konfiguracją aplikacji. Dlatego `BCRYPT_ROUNDS` **działa**: domyślnie
-  12 rund, a `phpunit.xml` ustawia `BCRYPT_ROUNDS=4` dla testów
-  (zweryfikowane: `config('hashing.bcrypt.rounds')` zwraca 12, a po
-  `BCRYPT_ROUNDS=4` — 4). Sterownik można zmienić zmienną `HASH_DRIVER`
-  (`argon2id`); wybór i parametry Argon2id to zakres #23.
+- **Algorytm nowych haseł [#23]: Argon2id.**
+- Konfiguracja znajduje się w `backend/config/hashing.php`.
+- Domyślne parametry: 65536 KiB pamięci, 4 iteracje, 1 wątek.
+- Parametry określają zmienne `ARGON_MEMORY`, `ARGON_TIME`
+  oraz `ARGON_THREADS`.
+- Środowisko testowe wykorzystuje niższy koszt hashowania.
+- Starsze hashe bcrypt są obsługiwane i aktualizowane do Argon2id
+  po poprawnym uwierzytelnieniu.
+- Weryfikacja i aktualizacja hashy odbywa się przez `PasswordService`.
+- Rejestracja i logowanie pobierają dane uwierzytelniające wyłącznie
+  z treści JSON, nie z parametrów URL.
 
 ## Frontend, cookies i CSRF (#23 / #29)
 
@@ -148,14 +219,18 @@ i **BroadcastChannel**. Docelowo preferujemy wspólny origin frontendu i API.
 
 - Wyłącznie **jawnie zdefiniowane zaufane originy** (bez `*`).
 - Konfiguracja CORS jest centralna i zależna od środowiska.
-- **Stan obecny [M01]:** `backend/config/cors.php` dopuszcza jeden origin
-  (`FRONTEND_URL`), metody `GET`, `POST`, `OPTIONS`, nagłówki `Accept`
-  i `Content-Type`, bez poświadczeń (opis w
-  [service-communication.md](service-communication.md#cors)).
-- **Do zrobienia w #23/#24:** dodanie `Authorization` i `X-MealMind-CSRF`
-  do dozwolonych nagłówków, metod `PATCH` i `DELETE` (endpointy `/api/profile`,
-  `/api/auth/2fa`) oraz `supports_credentials` dla cookie `mealmind_refresh`
-  (przy wspólnym originie frontendu i API może nie być potrzebne).
+- **Stan implementacji [#23]:** konfiguracja znajduje się w
+  `backend/config/cors.php` i obejmuje trasy `api/*`.
+- Zaufany origin jest określany przez zmienną `FRONTEND_URL`.
+- Dozwolone metody: `GET`, `POST`, `PATCH`, `DELETE`, `OPTIONS`.
+- Dozwolone nagłówki: `Accept`, `Content-Type`, `Authorization`,
+  `X-MealMind-CSRF`.
+- Udostępniane nagłówki odpowiedzi: `Retry-After`, `WWW-Authenticate`.
+- `supports_credentials` jest ustawione na `true`.
+- `max_age` wynosi `0`.
+- Middleware `App\Http\Middleware\EnsureAuthCsrf` sprawdza dokładną
+  zgodność nagłówka `Origin` z listą zaufanych originów CORS.
+- Konfiguracja wdrożeniowa nie może zawierać wildcardów.
 
 ## Autoryzacja (#24)
 
@@ -246,11 +321,11 @@ i **BroadcastChannel**. Docelowo preferujemy wspólny origin frontendu i API.
 | GET | `/api/status` | M01 | zaimplementowany |
 | POST | `/api/tasks` | #24 (zabezpieczenie) | istnieje [M01], bez uwierzytelniania |
 | GET | `/api/tasks/{id}` | #24 (zabezpieczenie) | istnieje [M01], bez uwierzytelniania |
-| POST | `/api/auth/register` | #23 | planowany |
-| POST | `/api/auth/login` | #23 | planowany |
-| POST | `/api/auth/refresh` | #23 | planowany |
-| POST | `/api/auth/logout` | #23 | planowany |
-| GET | `/api/auth/me` | #23 | planowany |
+| POST | `/api/auth/register` | #23 | zaimplementowany |
+| POST | `/api/auth/login` | #23 | zaimplementowany (TOTP w #26) |
+| POST | `/api/auth/refresh` | #23 | zaimplementowany |
+| POST | `/api/auth/logout` | #23 | zaimplementowany |
+| GET | `/api/auth/me` | #23 | zaimplementowany |
 | POST | `/api/auth/forgot-password` | #25 | planowany |
 | POST | `/api/auth/reset-password` | #25 | planowany |
 | POST | `/api/auth/2fa/setup` | #26 | planowany |
@@ -295,14 +370,45 @@ Reprezentacja **nigdy** nie zawiera `password`, `remember_token`,
   w jednej transakcji. **Bez logowania.**
 - **Sukces:** **`201 Created`** `{"data": {"user": {...}}}` (bezpieczna
   reprezentacja użytkownika, patrz niżej).
-- **Błędy:** `422 validation_failed` (m.in. zajęty e-mail — komunikat nie
-  powinien ułatwiać enumeracji kont; decyzja szczegółowa w #23),
-  `429`.
+- **Walidacja:** `name` jest wymaganym ciągiem o maksymalnej długości
+  255 znaków. E-mail po normalizacji ma maksymalnie 255 znaków
+  i musi być zgodny z obsługiwanym formatem ASCII.
+- Hasła nie są przycinane ani normalizowane. Hasła składające się
+  wyłącznie z białych znaków nie są akceptowane.
+- Hasło jest jawnie hashowane przez `PasswordService::hash()` przed
+  przekazaniem do modelu `User`.
+- Pola `role`, `auth_version`, `email_verified_at` oraz `remember_token`
+  nie mogą występować w żądaniu rejestracji.
+- Unikalność znormalizowanego adresu e-mail jest egzekwowana przez
+  PostgreSQL, również przy równoczesnych próbach rejestracji.
+- **Błędy:** `422 validation_failed`, `429`.
+- W przypadku konfliktu adresu e-mail zwracamy komunikat
+  `The provided email address cannot be used.`
+  w `error.details.email`. Nie ujawniamy danych istniejącego konta.
+- Różnica pomiędzy odpowiedzią 201 i 422 nadal pozwala wnioskować
+  o dostępności adresu. Rate limiting ogranicza możliwość masowego
+  sprawdzania adresów, ale nie eliminuje całkowicie enumeracji kont.
 
 #### `POST /api/auth/login` (#23)
 
 - **Auth:** brak. **CSRF:** tak.
-- **Wejście:** `email`, `password`.
+- **Wejście:** `email`, `password`, przekazywane w treści JSON.
+- Dane uwierzytelniające nie są pobierane z parametrów URL.
+- E-mail jest normalizowany za pomocą `User::normalizeEmail()`.
+- Maksymalna długość hasła podczas logowania wynosi 128 znaków.
+  Minimalna długość 15 znaków dotyczy nowych haseł, a nie logowania.
+- Nieistniejące konto i niepoprawne hasło zwracają identyczny kod
+  błędu oraz komunikat `The provided credentials are invalid.`.
+- Dodatkowa operacja Argon2id ogranicza różnice czasowe odpowiedzi
+  przy nieistniejącym koncie i nieudanej weryfikacji starszych hashy.
+  Nie gwarantuje całkowitego wyeliminowania różnic czasowych.
+- Logika logowania znajduje się w `App\Services\Auth\LoginService`.
+- Obsługę refresh cookie realizuje
+  `App\Services\Auth\RefreshCookieService`.
+- Cookie posiada atrybut `Secure` poza środowiskami `local` i `testing`.
+- Odpowiedź zawierająca tokeny posiada nagłówek `Cache-Control: no-store`.
+- Integracja logowania z drugim składnikiem uwierzytelniania
+  pozostaje w zakresie #26.
 - **Sukces bez TOTP — `200`:**
 
 ```json
@@ -466,35 +572,38 @@ Reprezentacja **nigdy** nie zawiera `password`, `remember_token`,
 
 | HTTP | `error.code` | Znaczenie | Stan |
 | --- | --- | --- | --- |
-| 400 | `invalid_request` | Nieprawidłowe żądanie (np. niepoprawny JSON) | planowany |
-| 401 | `unauthenticated` | Brak uwierzytelnienia | planowany |
-| 401 | `invalid_credentials` | Zły e-mail lub hasło | planowany |
-| 401 | `invalid_token` | Nieprawidłowy access JWT | planowany |
-| 401 | `token_expired` | Access JWT wygasł | planowany |
-| 401 | `session_revoked` | Sesja unieważniona | planowany |
-| 401 | `session_expired` | Sesja przekroczyła 7 dni | planowany |
-| 401 | `invalid_refresh_token` | Nieprawidłowy refresh token | planowany |
-| 401 | `refresh_token_reused` | Ponowne użycie refresh tokena; sesja unieważniona | planowany |
-| 401 | `invalid_challenge` | Nieprawidłowy challenge TOTP | planowany |
-| 401 | `challenge_expired` | Challenge TOTP wygasł | planowany |
-| 401 | `invalid_two_factor_code` | Zły kod TOTP lub odzyskiwania | planowany |
-| 403 | `forbidden` | Brak uprawnień | planowany |
-| 403 | `csrf_failed` | Nieudana kontrola CSRF | planowany |
-| 404 | `not_found` | Nieznana trasa lub zasób (także cudzy zasób prywatny) | zaimplementowany [M01] |
+| 400 | `invalid_request` | Nieprawidłowe żądanie (np. niepoprawny JSON) | zaimplementowany [#23] |
+| 401 | `unauthenticated` | Brak uwierzytelnienia | zaimplementowany [#23] |
+| 401 | `invalid_credentials` | Zły e-mail lub hasło | zaimplementowany [#23] |
+| 401 | `invalid_token` | Nieprawidłowy access JWT | zaimplementowany [#23] |
+| 401 | `token_expired` | Access JWT wygasł | zaimplementowany [#23] |
+| 401 | `session_revoked` | Sesja unieważniona | zaimplementowany [#23] |
+| 401 | `session_expired` | Sesja wygasła | zaimplementowany [#23] |
+| 401 | `invalid_refresh_token` | Nieprawidłowy refresh token | zaimplementowany [#23] |
+| 401 | `refresh_token_reused` | Ponowne użycie refresh tokena; sesja unieważniona | zaimplementowany [#23] |
+| 401 | `invalid_challenge` | Nieprawidłowy challenge TOTP | planowany [#26] |
+| 401 | `challenge_expired` | Challenge TOTP wygasł | planowany [#26] |
+| 401 | `invalid_two_factor_code` | Zły kod TOTP lub odzyskiwania | planowany [#26] |
+| 403 | `forbidden` | Brak uprawnień | format zaimplementowany [#23]; Policies w #24 |
+| 403 | `csrf_failed` | Nieudana kontrola CSRF | zaimplementowany [#23] |
+| 404 | `not_found` | Nieznana trasa lub zasób | zaimplementowany [M01] |
 | 405 | `method_not_allowed` | Metoda niedozwolona | zaimplementowany [M01] |
-| 409 | `two_factor_already_enabled` | TOTP już aktywne | planowany |
+| 409 | `two_factor_already_enabled` | TOTP już aktywne | planowany [#26] |
 | 422 | `validation_failed` | Błąd walidacji (z `error.details`) | zaimplementowany [M01] |
-| 422 | `invalid_reset_token` | Nieprawidłowy lub zużyty token resetu | planowany |
-| 429 | `too_many_requests` | Limit żądań (z `Retry-After`) | planowany |
+| 422 | `invalid_reset_token` | Nieprawidłowy lub zużyty token resetu | planowany [#25] |
+| 429 | `too_many_requests` | Limit żądań (z `Retry-After`) | zaimplementowany [#23] |
 | 500 | `internal_error` | Nieoczekiwany błąd | zaimplementowany [M01] |
 | 502 | `upstream_error` | Błąd usługi Python | zaimplementowany [M01] |
 | 503 | `upstream_unavailable` | Usługa Python niedostępna | zaimplementowany [M01] |
 | 504 | `upstream_timeout` | Przekroczony limit czasu usługi Python | zaimplementowany [M01] |
 
-Aktualny stan implementacji obsługi błędów (kody 401, 403, 429 nie są jeszcze
-mapowane na format `{"error": …}`) opisuje
-[service-communication.md](service-communication.md#kody-błędów);
-rozszerzenie `backend/bootstrap/app.php` jest częścią #23/#24.
+Wspólny format błędów API jest obsługiwany przez
+`backend/bootstrap/app.php`, middleware oraz kontrolery uwierzytelniania.
+Odpowiedzi zachowują wymagane nagłówki HTTP, w szczególności
+`WWW-Authenticate` i `Retry-After`.
+
+Szczegóły komunikacji z frontendem opisano w
+[service-communication.md](service-communication.md).
 
 ## Rate limiting
 
@@ -503,6 +612,22 @@ w #23; wartości nie są „zaszyte” w trasach). Przekroczenie limitu daje
 `429 too_many_requests` z nagłówkiem `Retry-After`. Poniższe wartości są
 **początkowymi ustawieniami** i można je zmieniać konfiguracją bez zmiany
 kodu.
+
+### Implementacja #23
+
+- Konfiguracja limitów: `backend/config/security.php`.
+- Definicje limiterów: `App\Services\Auth\AuthRateLimits`.
+- Middleware: `App\Http\Middleware\ThrottleAuthRequests`.
+- Mechanizm limitowania wykorzystuje Laravel Rate Limiter.
+- Środowisko Docker Compose wykorzystuje współdzielony cache PostgreSQL.
+- Limity logowania uwzględniają znormalizowany e-mail i adres IP.
+- Klucze limitów nie zawierają surowych adresów e-mail ani tokenów.
+- Limit refresh jest przypisany do sesji, a nie pojedynczego tokena.
+- Nieznane refresh tokeny podlegają zastępczemu limitowi według IP.
+- Limiter `authenticated-api` jest uruchamiany po `AuthenticateJwt`.
+- Odpowiedź 429 zawiera kod `too_many_requests` i nagłówek `Retry-After`.
+- Limity endpointów resetowania hasła, TOTP i zadań pozostają
+  w zakresie odpowiednio #25, #26 i #24.
 
 | Grupa | Endpointy | Klucz limitu | Limit początkowy |
 | --- | --- | --- | --- |
