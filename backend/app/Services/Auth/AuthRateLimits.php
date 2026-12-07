@@ -127,6 +127,35 @@ class AuthRateLimits
                 'user:'.$request->user()->getAuthIdentifier()
             );
         });
+
+        // One shared budget per user for setup, confirm, DELETE 2fa and
+        // recovery-codes (#26). Runs after AuthenticateJwt.
+        RateLimiter::for('auth-2fa-manage', function (Request $request) {
+            return self::limit(
+                'two_factor_manage',
+                'user:'.$request->user()->getAuthIdentifier()
+            );
+        });
+
+        // Keyed by the challenge owner, so the budget covers all of the
+        // user's challenges and a new challenge does not reset it (#26).
+        // Unknown or malformed challenges fall back to the client IP.
+        RateLimiter::for('auth-2fa-verify', function (Request $request) {
+            $token = $request->isJson()
+                ? $request->json('challenge_token')
+                : null;
+
+            $userId = is_string($token)
+                ? app(TwoFactorChallengeService::class)->userIdFor($token)
+                : null;
+
+            return self::limit(
+                'two_factor_verify',
+                $userId !== null
+                    ? 'user:'.$userId
+                    : 'unknown-challenge:'.$request->ip()
+            );
+        });
     }
 
     private static function limit(
