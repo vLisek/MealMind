@@ -323,8 +323,10 @@ Sekret TOTP jest zapisany w `user_two_factors.secret` zaszyfrowany kluczem
 `APP_KEY` (cast `encrypted`).
 
 - **Utrata `APP_KEY`** oznacza, że sekretów nie da się odszyfrować:
-  logowanie kodem TOTP przestaje działać, a użytkownik może się zalogować
-  tylko kodem odzyskiwania i powinien ponownie skonfigurować TOTP.
+  kod TOTP jest odrzucany jako `401 invalid_two_factor_code` (w logu
+  ostrzeżenie `TOTP secret could not be decrypted.` z samym `user_id`),
+  a użytkownik może się zalogować tylko kodem odzyskiwania i powinien
+  ponownie skonfigurować TOTP.
 - **Rotacja `APP_KEY`:** poprzedni klucz trzeba podać w `APP_PREVIOUS_KEYS`
   (lista po przecinku), inaczej istniejące sekrety staną się nieczytelne.
   Laravel odszyfrowuje wtedy starym kluczem, ale **nie** szyfruje wartości

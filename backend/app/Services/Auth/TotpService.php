@@ -67,13 +67,20 @@ class TotpService
     /**
      * otpauth:// URI for authenticator apps. The QR code is rendered
      * locally by the client from this value.
+     *
+     * The label is display-only. otphp rejects a colon (literal or
+     * %3A-encoded) in the account name when an issuer is set, and RFC 5321
+     * allows one in e-mail addresses (quoted local part, IPv6 literal), so
+     * it is replaced with "_".
      */
     public function provisioningUri(
         #[\SensitiveParameter] string $secret,
         string $accountName
     ): string {
         $totp = $this->totp($secret);
-        $totp->setLabel($accountName);
+        $totp->setLabel(
+            str_ireplace([':', '%3A'], '_', $accountName)
+        );
         $totp->setIssuer($this->issuer);
 
         return $totp->getProvisioningUri();

@@ -481,6 +481,10 @@ również unieważniać powiązane tokeny resetujące.
 - Sekret i URI `otpauth` są zwracane wyłącznie w odpowiedzi
   `POST /api/auth/2fa/setup`. URI ma postać
   `otpauth://totp/MealMind%3A<email>?issuer=MealMind&secret=<sekret>`.
+  Dwukropek (także zapisany jako `%3A`) w adresie e-mail — dopuszczalny
+  w RFC 5321 (np. `"a:b"@example.com`, literał IPv6) — jest w etykiecie
+  zastępowany znakiem `_`, bo format etykiety `issuer:konto` nie pozwala
+  na drugi separator. Etykieta służy tylko do wyświetlania w aplikacji.
   Backend nie generuje obrazu QR — robi to lokalnie frontend (#29).
 
 **Weryfikacja kodu i ochrona przed ponownym użyciem**
@@ -560,9 +564,24 @@ również unieważniać powiązane tokeny resetujące.
 **Współbieżność i kolejność blokad**
 
 - Każda operacja zmieniająca stan bezpieczeństwa użytkownika zaczyna od
-  `SELECT … FOR UPDATE` na `users`. Kolejność blokad:
-  `users` → `user_two_factors` → `auth_challenges` →
-  `two_factor_recovery_codes` → `auth_sessions` → `auth_refresh_tokens`.
+  `SELECT … FOR UPDATE` na `users`. Ta blokada serializuje wszystkie
+  operacje TOTP, logowanie i reset hasła tego samego użytkownika, więc
+  dalsze blokady nie mogą się zakleszczyć między sobą. Kolejność dalszych
+  blokad w poszczególnych operacjach:
+  - `verify`: `users` → `user_two_factors` → `auth_challenges` →
+    `two_factor_recovery_codes` → `auth_sessions` → `auth_refresh_tokens`;
+  - zarządzanie (`setup`, `confirm`, `DELETE`, `recovery-codes`): `users` →
+    `user_two_factors` → `auth_sessions` (`FOR SHARE`, tylko ponowne
+    sprawdzenie bieżącej sesji) → `two_factor_recovery_codes` →
+    `auth_sessions` / `auth_refresh_tokens` (unieważnienie przez
+    `CredentialInvalidationService`). Wcześniejsze sprawdzenie sesji jest
+    odstępstwem od kolejności z `verify`; jest bezpieczne tylko dlatego, że
+    obie ścieżki najpierw blokują `users`;
+  - logowanie: `users` → `auth_challenges` albo `auth_sessions`;
+  - reset hasła: `users` → `user_two_factors` → `auth_sessions` →
+    `auth_refresh_tokens`.
+- Nowy kod blokujący te tabele **musi** najpierw zablokować wiersz `users`;
+  bez tego różnica kolejności powyżej mogłaby prowadzić do zakleszczenia.
 - Logowanie: ponowne sprawdzenie zweryfikowanego hasła i `auth_version`,
   odczyt stanu TOTP oraz decyzja „challenge albo sesja” odbywają się pod
   wspólną blokadą użytkownika. Aktywacja blokuje ten sam wiersz, więc
@@ -581,8 +600,11 @@ również unieważniać powiązane tokeny resetujące.
 
 **Klucz szyfrowania (`APP_KEY`)**
 
-- Utrata `APP_KEY` uniemożliwia odszyfrowanie sekretów TOTP (Laravel
-  rzuca `DecryptException`, endpoint zwraca `500 internal_error`).
+- Utrata `APP_KEY` uniemożliwia odszyfrowanie sekretów TOTP. Laravel
+  rzuca `DecryptException`, który `SecondFactorVerifier` traktuje jak błędny
+  kod: klient dostaje `401 invalid_two_factor_code` (w `verify` próba jest
+  liczona), a w logu pojawia się ostrzeżenie
+  `TOTP secret could not be decrypted.` z samym `user_id`.
   Kody odzyskiwania są hashowane, a nie szyfrowane, więc nadal działają:
   użytkownik może zalogować się kodem odzyskiwania i wyłączyć TOTP
   (`DELETE 2fa` z `recovery_code`), a następnie skonfigurować je ponownie.

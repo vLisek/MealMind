@@ -64,6 +64,28 @@ class TwoFactorPrimitivesTest extends TestCase
         );
     }
 
+    public static function colonEmails(): array
+    {
+        return [
+            'quoted local part' => ['"a:b"@example.com', 'MealMind%3A%22a_b%22%40example.com'],
+            'IPv6 literal' => ['a@[IPv6:2001:db8::1]', 'MealMind%3Aa%40%5BIPv6_2001_db8__1%5D'],
+            'encoded colon' => ['a%3Ab%3ac@example.com', 'MealMind%3Aa_b_c%40example.com'],
+        ];
+    }
+
+    #[DataProvider('colonEmails')]
+    public function test_provisioning_uri_replaces_colons_in_the_account_name(
+        string $email,
+        string $label
+    ): void {
+        $uri = $this->totp()->provisioningUri(self::RFC_SECRET, $email);
+
+        $this->assertSame(
+            'otpauth://totp/'.$label.'?issuer=MealMind&secret='.self::RFC_SECRET,
+            $uri
+        );
+    }
+
     public function test_previous_current_and_next_steps_are_accepted(): void
     {
         $this->freezeTotpTime();

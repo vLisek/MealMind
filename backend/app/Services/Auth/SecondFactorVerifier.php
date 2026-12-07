@@ -4,6 +4,8 @@ namespace App\Services\Auth;
 
 use App\Models\User;
 use App\Models\UserTwoFactor;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 
 /**
@@ -51,8 +53,22 @@ class SecondFactorVerifier
         UserTwoFactor $twoFactor,
         #[\SensitiveParameter] string $code
     ): bool {
+        try {
+            $secret = $twoFactor->secret;
+        } catch (DecryptException) {
+            // APP_KEY lost or rotated without APP_PREVIOUS_KEYS. The code
+            // cannot be checked, so it counts as a failed attempt and the
+            // user can still sign in with a recovery code. Only the user id
+            // is logged, never the stored value.
+            Log::warning('TOTP secret could not be decrypted.', [
+                'user_id' => $twoFactor->user_id,
+            ]);
+
+            return false;
+        }
+
         $step = $this->totpService->matchStep(
-            $twoFactor->secret,
+            $secret,
             $code,
             $twoFactor->last_used_step
         );

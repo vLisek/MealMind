@@ -19,10 +19,10 @@ use App\Services\Auth\TotpService;
 use App\Services\Auth\TwoFactorChallengeService;
 use App\Services\Auth\TwoFactorManagementService;
 use Closure;
-use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
 use Mockery;
 use RuntimeException;
@@ -319,10 +319,30 @@ class TwoFactorServicesTest extends TestCase
 
         $token = $this->login($user)['challenge_token'];
 
+        Log::spy();
+
+        // The TOTP code cannot be checked: a counted failed attempt, not a 500.
         try {
             $this->challenges()->verify($token, $this->totpCode($secret), null);
             $this->fail('A secret encrypted with an unknown key must not be readable.');
-        } catch (DecryptException) {
+        } catch (InvalidTwoFactorCode) {
+        }
+
+        $this->assertSame(1, AuthChallenge::query()->sole()->attempts);
+        Log::shouldHaveReceived('warning')
+            ->once()
+            ->with('TOTP secret could not be decrypted.', ['user_id' => $user->id]);
+
+        try {
+            $this->management()->regenerateRecoveryCodes(
+                $user,
+                $this->authSession($user),
+                self::PASSWORD,
+                $this->totpCode($secret),
+                null
+            );
+            $this->fail('Management operations must reject the code as well.');
+        } catch (InvalidTwoFactorCode) {
         }
 
         $this->assertArrayHasKey('access_token', $this->challenges()->verify($token, null, $codes[0]));

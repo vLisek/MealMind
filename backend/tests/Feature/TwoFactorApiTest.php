@@ -156,6 +156,32 @@ class TwoFactorApiTest extends TestCase
         }
     }
 
+    public function test_setup_works_for_an_email_containing_a_colon(): void
+    {
+        // RFC 5321 quoted local part; accepted by registration.
+        $this->postJson('/api/auth/register', [
+            'name' => 'Colon',
+            'email' => '"a:b"@example.com',
+            'password' => self::PASSWORD,
+            'password_confirmation' => self::PASSWORD,
+        ])->assertCreated();
+
+        $user = User::query()->where('email', '"a:b"@example.com')->firstOrFail();
+        $headers = $this->bearer($user);
+
+        $setup = $this->postJson('/api/auth/2fa/setup', ['current_password' => self::PASSWORD], $headers);
+
+        $setup->assertOk();
+        $this->assertStringStartsWith(
+            'otpauth://totp/MealMind%3A%22a_b%22%40example.com?',
+            $setup->json('data.otpauth_uri')
+        );
+
+        $this->postJson('/api/auth/2fa/confirm', ['code' => $this->totpCode($setup->json('data.secret'))], $headers)
+            ->assertOk()
+            ->assertJsonCount(10, 'data.recovery_codes');
+    }
+
     // ----- verify --------------------------------------------------------------
 
     public function test_verify_with_recovery_code(): void
