@@ -1,27 +1,29 @@
 # Podstawowy model danych (Core Data Model)
 
 Dokument opisuje model danych użytkownika i profilu wprowadzony w Issue #22,
-model sesji i refresh tokenów wprowadzony w Issue #23 oraz docelowy
+model sesji i refresh tokenów wprowadzony w Issue #23, tabele TOTP
+wprowadzone w Issue #26 oraz docelowy
 model danych całego M02 (Core & Security).
 Kontrakt bezpieczeństwa opisuje osobny dokument:
 [security-contract.md](security-contract.md).
 
 > **Stan implementacji.** Sekcje „Aktualny model” opisują schemat bazy
-> danych zaimplementowany w migracjach z #22 i #23.
-> Sekcja „Docelowy model M02” przedstawia zarówno istniejące encje,
-> jak i planowane rozszerzenia oznaczone jako `PLANNED`.
+> danych zaimplementowany w migracjach z #22, #23, #24 i #26.
+> Sekcja „Docelowy model M02” przedstawia encje M02; po #26 wszystkie
+> są zaimplementowane (oznaczenie `PLANNED` nie występuje już w diagramie).
 > Implementacja tabel sesji, refresh tokenów i mechanizmu
-> uwierzytelniania JWT w #23 została zakończona.
+> uwierzytelniania JWT w #23 oraz tabel TOTP w #26 została zakończona.
 
 ## Spis treści
 
 1. [Użytkownik (`users`)](#użytkownik-users)
 2. [Profil (`user_profiles`)](#profil-user_profiles)
 3. [Aktualny diagram ERD](#aktualny-diagram-erd)
-4. [Docelowy model M02](#docelowy-model-m02)
-5. [Podział odpowiedzialności za migracje](#podział-odpowiedzialności-za-migracje)
-6. [Fabryki i seedery](#fabryki-i-seedery)
-7. [Decyzje i ograniczenia](#decyzje-i-ograniczenia)
+4. [TOTP (#26)](#totp-26)
+5. [Docelowy model M02](#docelowy-model-m02)
+6. [Podział odpowiedzialności za migracje](#podział-odpowiedzialności-za-migracje)
+7. [Fabryki i seedery](#fabryki-i-seedery)
+8. [Decyzje i ograniczenia](#decyzje-i-ograniczenia)
 
 ## Użytkownik (`users`)
 
@@ -155,7 +157,7 @@ nie są modyfikowane.
 
 ## Aktualny diagram ERD
 
-Tylko encje zaimplementowane (stan po migracjach #22, #23 i #24).
+Tylko encje zaimplementowane (stan po migracjach #22, #23, #24 i #26).
 Tabele `sessions`, `password_reset_tokens`, `cache*`, `jobs*`
 pochodzą z M01 i są pominięte, poza `task_runs`,
 która jest widoczna dla kontekstu.
@@ -165,6 +167,9 @@ erDiagram
     users ||--o| user_profiles : "1:1 (CASCADE)"
     users ||--o{ auth_sessions : "1:N (CASCADE)"
     auth_sessions ||--o{ auth_refresh_tokens : "1:N (CASCADE)"
+    users ||--o| user_two_factors : "1:0..1 (CASCADE)"
+    users ||--o{ two_factor_recovery_codes : "1:N (CASCADE)"
+    users ||--o{ auth_challenges : "1:N (CASCADE)"
 
     users {
         bigint id PK
@@ -219,6 +224,36 @@ erDiagram
         bigint user_id FK "NULL dla zadań historycznych (M01)"
         varchar status
         json payload
+    }
+
+    user_two_factors {
+        bigint user_id PK, FK
+        text secret "zaszyfrowany (APP_KEY)"
+        timestamptz setup_expires_at "NULL po aktywacji"
+        timestamptz confirmed_at "NULL przed aktywacją"
+        bigint last_used_step "NULL lub >= 0"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    two_factor_recovery_codes {
+        bigint id PK
+        bigint user_id FK
+        char64 code_hash "SHA-256, UNIQUE z user_id"
+        timestamptz created_at
+        timestamptz used_at
+    }
+
+    auth_challenges {
+        uuid id PK
+        bigint user_id FK
+        char64 token_hash UK "SHA-256"
+        bigint auth_version
+        varchar32 purpose "two_factor_login"
+        smallint attempts "0..5"
+        timestamptz created_at
+        timestamptz expires_at
+        timestamptz consumed_at
     }
 ```
 
@@ -279,12 +314,73 @@ Nie wprowadzono zmian schematu ani dodatkowych migracji.
 Szczegóły mechanizmu opisuje
 [security-contract.md](security-contract.md#resetowanie-hasła-25).
 
+## TOTP (#26)
+
+Migracje `2026_12_07_100000_create_user_two_factors_table`,
+`2026_12_07_100100_create_two_factor_recovery_codes_table` i
+`2026_12_07_100200_create_auth_challenges_table`. Wszystkie znaczniki
+czasu to `timestamp(0) with time zone` (UTC), wszystkie klucze obce
+`ON DELETE CASCADE` do `users.id`, każda migracja ma działające `down()`.
+Modele (`UserTwoFactor`, `TwoFactorRecoveryCode`, `AuthChallenge`) mają
+`$guarded = ['*']` (zapis wyłącznie przez `forceFill` w serwisach),
+a sekret i hashe są w `$hidden`.
+
+### `user_two_factors`
+
+| Kolumna | Typ | Ograniczenia | Znaczenie |
+| --- | --- | --- | --- |
+| `user_id` | BIGINT | PK, FK → `users.id` | Jedna konfiguracja TOTP na użytkownika |
+| `secret` | TEXT | NOT NULL, `CHECK (secret <> '')` | Sekret Base32 zaszyfrowany castem `encrypted` (`APP_KEY`) |
+| `setup_expires_at` | TIMESTAMPTZ | NULL | Koniec ważności niepotwierdzonej konfiguracji |
+| `confirmed_at` | TIMESTAMPTZ | NULL | Moment aktywacji |
+| `last_used_step` | BIGINT | NULL, `CHECK (>= 0)` | Ostatni zużyty krok czasowy (ochrona przed replay) |
+| `created_at`, `updated_at` | TIMESTAMPTZ | NOT NULL | |
+
+- `CHECK ((confirmed_at IS NULL) <> (setup_expires_at IS NULL))` —
+  wiersz jest albo konfiguracją oczekującą (`setup_expires_at`), albo
+  aktywnym TOTP (`confirmed_at`), nigdy oboma naraz ani żadnym.
+
+### `two_factor_recovery_codes`
+
+| Kolumna | Typ | Ograniczenia | Znaczenie |
+| --- | --- | --- | --- |
+| `id` | BIGINT | PK (sekwencja) | |
+| `user_id` | BIGINT | NOT NULL, FK → `users.id`, indeks | Właściciel kodu |
+| `code_hash` | CHAR(64) | NOT NULL, `CHECK (code_hash COLLATE "C" ~ '^[a-f0-9]{64}$')` | SHA-256 znormalizowanego kodu |
+| `created_at` | TIMESTAMPTZ | NOT NULL | |
+| `used_at` | TIMESTAMPTZ | NULL, `CHECK (used_at >= created_at)` | Moment wykorzystania |
+
+- `UNIQUE (user_id, code_hash)`.
+- Indeks `two_factor_recovery_codes_user_id_index` dubluje prefiks
+  indeksu unikalnego; pozostawiony dla spójności z pozostałymi tabelami
+  (do potwierdzenia przez zespół).
+
+### `auth_challenges`
+
+| Kolumna | Typ | Ograniczenia | Znaczenie |
+| --- | --- | --- | --- |
+| `id` | UUID | PK | |
+| `user_id` | BIGINT | NOT NULL, FK → `users.id`, indeks | |
+| `token_hash` | CHAR(64) | NOT NULL, UNIQUE, CHECK hex `COLLATE "C"` | SHA-256 `challenge_token` |
+| `auth_version` | BIGINT | NOT NULL, `CHECK (>= 0)` | Snapshot `users.auth_version` z chwili wydania |
+| `purpose` | VARCHAR(32) | NOT NULL, `CHECK (purpose COLLATE "C" = 'two_factor_login')` | |
+| `attempts` | SMALLINT | NOT NULL, domyślnie 0, `CHECK (attempts BETWEEN 0 AND 5)` | Liczba błędnych prób |
+| `created_at` | TIMESTAMPTZ | NOT NULL | |
+| `expires_at` | TIMESTAMPTZ | NOT NULL, `CHECK (expires_at > created_at)` | |
+| `consumed_at` | TIMESTAMPTZ | NULL, `CHECK (consumed_at >= created_at)` | Moment zużycia |
+
+- Górna granica `attempts` (5) jest równa stałej
+  `AuthChallenge::MAX_ATTEMPTS`; zgodność sprawdza test.
+- Wygasłe i zużyte challenge oraz wygasłe konfiguracje oczekujące nie są
+  jeszcze automatycznie usuwane (follow-up).
+
+Zasady działania: [security-contract.md](security-contract.md#totp-26).
+
 ## Docelowy model M02
 
 Poniższy diagram pokazuje docelowy model po zakończeniu M02.
-Uwzględnia encje zaimplementowane w #22 i #23 oraz planowane
-rozszerzenia. Encje oznaczone `PLANNED` nie są jeszcze częścią
-istniejącego schematu. Szczegóły kolumn i zasad działania:
+Wszystkie encje z diagramu są zaimplementowane (#22, #23, #24, #26).
+Szczegóły kolumn i zasad działania:
 [security-contract.md](security-contract.md).
 
 ```mermaid
@@ -293,9 +389,9 @@ erDiagram
     users ||--o{ auth_sessions : "zaimplementowane (#23)"
     auth_sessions ||--o{ auth_refresh_tokens : "zaimplementowane (#23)"
     users ||--o{ task_runs : "zaimplementowane (#24, nullable user_id)"
-    users ||--o| user_two_factors : "PLANNED #26"
-    users ||--o{ two_factor_recovery_codes : "PLANNED #26"
-    users ||--o{ auth_challenges : "PLANNED #26"
+    users ||--o| user_two_factors : "zaimplementowane (#26)"
+    users ||--o{ two_factor_recovery_codes : "zaimplementowane (#26)"
+    users ||--o{ auth_challenges : "zaimplementowane (#26)"
 
     users {
         bigint id PK
@@ -328,7 +424,7 @@ erDiagram
         bigint user_id FK "zaimplementowane (#24), nullable"
     }
     user_two_factors {
-        bigint user_id PK, FK "PLANNED #26"
+        bigint user_id PK, FK "zaimplementowane (#26)"
         text secret "zaszyfrowany"
         timestamptz setup_expires_at
         timestamptz confirmed_at
@@ -337,19 +433,19 @@ erDiagram
         timestamptz updated_at
     }
     two_factor_recovery_codes {
-        bigint id PK "PLANNED #26"
+        bigint id PK "zaimplementowane (#26)"
         bigint user_id FK
-        varchar code_hash
+        char64 code_hash
         timestamptz created_at
         timestamptz used_at
     }
     auth_challenges {
-        uuid id PK "PLANNED #26"
+        uuid id PK "zaimplementowane (#26)"
         bigint user_id FK
-        varchar token_hash UK
+        char64 token_hash UK
         bigint auth_version
         varchar purpose "two_factor_login"
-        int attempts
+        smallint attempts
         timestamptz created_at
         timestamptz expires_at
         timestamptz consumed_at
@@ -376,7 +472,7 @@ z kontraktu JWT.
 | #23 | Filip | `auth_sessions`, `auth_refresh_tokens` — **zaimplementowane** |
 | #24 | Oliwier | `task_runs.user_id` (nullable, FK, ON DELETE CASCADE) — **zaimplementowane** |
 | #25 | Filip | `password_reset_tokens` (istniejąca tabela M01, bez zmian schematu) — **zaimplementowane** |
-| #26 | Oliwier | `user_two_factors`, `two_factor_recovery_codes`, `auth_challenges` |
+| #26 | Oliwier | `user_two_factors`, `two_factor_recovery_codes`, `auth_challenges` — **zaimplementowane** |
 
 Migracji M01 się nie modyfikuje — zmiany schematu to zawsze nowe migracje.
 Każda migracja zawiera działające `down()`.
