@@ -75,6 +75,43 @@ class AuthRateLimits
             );
         });
 
+        RateLimiter::for('auth-forgot-password', function (Request $request) {
+            $email = $request->isJson()
+                ? $request->json('email')
+                : null;
+
+            $normalized = is_string($email)
+                ? User::normalizeEmail($email)
+                : '';
+
+            return [
+                self::limit(
+                    'forgot_password_ip',
+                    'ip:'.$request->ip()
+                ),
+                self::limit(
+                    'forgot_password',
+                    'account:'.hash('sha256', $normalized)
+                ),
+            ];
+        });
+
+        RateLimiter::for('auth-reset-password', function (Request $request) {
+            $email = $request->isJson()
+                ? $request->json('email')
+                : null;
+
+            $normalized = is_string($email)
+                ? User::normalizeEmail($email)
+                : '';
+
+            return self::limit(
+                'reset_password',
+                'account:'.hash('sha256', $normalized)
+                    .':'.$request->ip()
+            );
+        });
+
         RateLimiter::for('authenticated-api', function (Request $request) {
             return self::limit(
                 'authenticated',

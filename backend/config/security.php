@@ -24,6 +24,10 @@ return [
         'max_length' => 128,
     ],
 
+    'password_reset' => [
+        'frontend_path' => '/reset-password',
+    ],
+
     'cookie' => [
         'name' => 'mealmind_refresh',
         'path' => '/api/auth',
@@ -51,6 +55,18 @@ return [
         'logout' => [
             'attempts' => 30,
             'decay_seconds' => 60,
+        ],
+        'forgot_password' => [
+            'attempts' => 3,
+            'decay_seconds' => 3600,
+        ],
+        'forgot_password_ip' => [
+            'attempts' => 10,
+            'decay_seconds' => 3600,
+        ],
+        'reset_password' => [
+            'attempts' => 5,
+            'decay_seconds' => 900,
         ],
         'authenticated' => [
             'attempts' => 60,

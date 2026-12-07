@@ -249,6 +249,36 @@ Pozostałe kolumny (`id` UUID, `status`, `payload`, `result`, `error_code`,
   właścicielem) zostają.
 - Zasady autoryzacji: [security-contract.md](security-contract.md#autoryzacja-24).
 
+## Tokeny resetowania hasła (`password_reset_tokens`)
+
+Resetowanie hasła (#25) wykorzystuje istniejącą tabelę Laravel
+utworzoną w M01 przez migrację `0001_01_01_000000_create_users_table`.
+Nie wprowadzono zmian schematu ani dodatkowych migracji.
+
+| Kolumna | Typ | Ograniczenia | Znaczenie |
+| --- | --- | --- | --- |
+| `email` | VARCHAR(255) | PK, NOT NULL | Znormalizowany adres e-mail użytkownika |
+| `token` | VARCHAR(255) | NOT NULL | Hash Argon2id tokena resetującego |
+| `created_at` | TIMESTAMP | NULL | Czas wygenerowania tokena |
+
+- Klucz główny `email` zapewnia maksymalnie jeden rekord tokena
+  resetującego dla danego adresu.
+- Generowanie i weryfikacja tokenów wykorzystują Laravel Password Broker.
+- Surowy token nie jest przechowywany w bazie ani w payloadzie kolejki.
+- Token jest ważny przez 30 minut.
+- Nowy token zastępuje poprzedni.
+- Wykorzystany token jest usuwany w tej samej transakcji, która zmienia
+  hasło i unieważnia sesje użytkownika.
+- Blokada rekordu `users` serializuje operacje wydawania i wykorzystania
+  tokenów dla tego samego konta.
+- Wygasłe rekordy można usunąć poleceniem `auth:clear-resets users`.
+- Tabela nie posiada klucza obcego do `users`. Przyszłe mechanizmy
+  usuwania konta i zmiany adresu e-mail muszą uwzględniać usuwanie
+  powiązanych tokenów.
+
+Szczegóły mechanizmu opisuje
+[security-contract.md](security-contract.md#resetowanie-hasła-25).
+
 ## Docelowy model M02
 
 Poniższy diagram pokazuje docelowy model po zakończeniu M02.
@@ -345,7 +375,7 @@ z kontraktu JWT.
 | #22 | Oliwier | `users` (`role`, `auth_version`, normalizacja e-mail), `user_profiles` — **zaimplementowane** |
 | #23 | Filip | `auth_sessions`, `auth_refresh_tokens` — **zaimplementowane** |
 | #24 | Oliwier | `task_runs.user_id` (nullable, FK, ON DELETE CASCADE) — **zaimplementowane** |
-| #25 | Filip | reset hasła korzysta z istniejącej `password_reset_tokens` (bez nowych tabel w kontrakcie) |
+| #25 | Filip | `password_reset_tokens` (istniejąca tabela M01, bez zmian schematu) — **zaimplementowane** |
 | #26 | Oliwier | `user_two_factors`, `two_factor_recovery_codes`, `auth_challenges` |
 
 Migracji M01 się nie modyfikuje — zmiany schematu to zawsze nowe migracje.

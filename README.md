@@ -49,6 +49,7 @@ Projekt łączy klasyczne funkcjonalności aplikacji internetowej z uczeniem mas
 | Rozpoznawanie tekstu | RapidOCR |
 | Lokalny model językowy | Gemma 4 E4B, llama.cpp |
 | Konteneryzacja | Docker, Docker Compose |
+| Lokalna poczta elektroniczna | Mailpit |
 | Ciągła integracja | GitHub Actions |
 | Dokumentacja API | OpenAPI, Swagger |
 | Kontrola wersji | Git, GitHub |
@@ -64,7 +65,8 @@ MealMind wykorzystuje architekturę monorepo, w której poszczególne komponenty
 - **Backend** — centralne REST API odpowiedzialne za logikę biznesową, uwierzytelnianie, autoryzację, dostęp do danych oraz koordynację zadań obliczeniowych.
 - **PostgreSQL** — relacyjna baza danych przechowująca dane aplikacji.
 - **Python Service** — wewnętrzna usługa odpowiedzialna za uczenie maszynowe, optymalizację matematyczną, OCR oraz przetwarzanie danych z wykorzystaniem lokalnego modelu językowego.
-- **Queue Worker** — mechanizm wykonywania czasochłonnych zadań asynchronicznych.
+- **Queue Worker** — mechanizm wykonywania czasochłonnych zadań asynchronicznych oraz wysyłania wiadomości resetujących hasło.
+- **Mailpit** — lokalna usługa przechwytująca wiadomości e-mail na potrzeby developmentu i testowania.
 
 Poszczególne komponenty są uruchamiane we wspólnym środowisku Docker Compose.
 
@@ -169,9 +171,17 @@ Wszystkie polecenia należy wykonywać w głównym katalogu repozytorium.
 | PostgreSQL | 127.0.0.1:5432 |
 | Python Service | http://python-service:8000 — wewnątrz Docker |
 | Laravel Queue Worker | Usługa wewnętrzna |
+| Mailpit | http://localhost:8025 |
 
 Port PostgreSQL na hoście można zmienić za pomocą
 zmiennej `POSTGRES_HOST_PORT`.
+
+Mailpit umożliwia lokalne testowanie wiadomości resetujących hasło
+bez korzystania z rzeczywistych kont pocztowych. SMTP pozostaje
+dostępne wyłącznie w wewnętrznej sieci Docker.
+
+Konfigurację poczty i resetowania hasła opisuje
+[dokumentacja backendu](backend/README.md#resetowanie-hasła-i-poczta-elektroniczna-25).
 
 ### Codzienna praca
 

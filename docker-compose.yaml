@@ -31,6 +31,15 @@ x-laravel: &laravel
     ARGON_MEMORY: ${ARGON_MEMORY:-65536}
     ARGON_TIME: ${ARGON_TIME:-4}
     ARGON_THREADS: ${ARGON_THREADS:-1}
+    MAIL_MAILER: ${MAIL_MAILER:-smtp}
+    MAIL_SCHEME: ${MAIL_SCHEME:-null}
+    MAIL_HOST: ${MAIL_HOST:-mailpit}
+    MAIL_PORT: ${MAIL_PORT:-1025}
+    MAIL_USERNAME: ${MAIL_USERNAME:-null}
+    MAIL_PASSWORD: ${MAIL_PASSWORD:-null}
+    MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-no-reply@mealmind.test}
+    MAIL_FROM_NAME: ${MAIL_FROM_NAME:-MealMind}
+    MAIL_TIMEOUT: ${MAIL_TIMEOUT:-10}
   volumes:
     - ./backend/app:/app/app
     - ./backend/config:/app/config
@@ -128,6 +137,13 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - "127.0.0.1:8025:8025"
+    networks:
+      - mealmind
 
   queue-worker:
     <<: *laravel

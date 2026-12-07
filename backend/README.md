@@ -33,8 +33,12 @@ kontrolę własności zadań asynchronicznych oraz zabezpieczenie
 `POST /api/tasks` i `GET /api/tasks/{id}` (Bearer JWT, limit tworzenia
 zadań).
 
-Resetowanie hasła (#25), TOTP (#26)
-oraz funkcjonalności biznesowe pozostają w zakresie kolejnych zadań.
+Zaimplementowano resetowanie hasła (#25) z wykorzystaniem Laravel
+Password Broker, asynchronicznej wysyłki wiadomości e-mail, Mailpit,
+jednorazowych tokenów oraz atomowego unieważniania sesji JWT.
+
+TOTP (#26) oraz funkcjonalności biznesowe pozostają w zakresie
+kolejnych zadań.
 
 ## Wymagania
 
@@ -140,6 +144,8 @@ docker compose up -d --force-recreate backend queue-worker
 | POST | `/api/auth/login` | e-mail, hasło, CSRF |
 | POST | `/api/auth/refresh` | refresh cookie, CSRF |
 | POST | `/api/auth/logout` | refresh cookie, CSRF |
+| POST | `/api/auth/forgot-password` | publiczny |
+| POST | `/api/auth/reset-password` | publiczny, token resetujący |
 | GET | `/api/auth/me` | Bearer JWT |
 
 Szczegółowe formaty żądań, odpowiedzi, błędów oraz limity opisano
@@ -177,6 +183,109 @@ docker compose exec backend php artisan test --filter='AuthorizationPolicyTest|T
 ```
 
 Zasady opisuje [kontrakt bezpieczeństwa](../docs/security-contract.md#autoryzacja-24).
+
+## Resetowanie hasła i poczta elektroniczna (#25)
+
+Backend wykorzystuje Laravel Password Broker oraz istniejącą tabelę
+`password_reset_tokens`. Resetowanie hasła nie wymaga dodatkowych migracji.
+
+### Konfiguracja SMTP
+
+Zmienne środowiskowe w głównym pliku `.env`:
+
+| Zmienna | Domyślna wartość lokalna |
+| --- | --- |
+| `MAIL_MAILER` | `smtp` |
+| `MAIL_SCHEME` | `null` |
+| `MAIL_HOST` | `mailpit` |
+| `MAIL_PORT` | `1025` |
+| `MAIL_USERNAME` | `null` |
+| `MAIL_PASSWORD` | `null` |
+| `MAIL_FROM_ADDRESS` | `no-reply@mealmind.test` |
+| `MAIL_FROM_NAME` | `MealMind` |
+| `MAIL_TIMEOUT` | `10` |
+
+Docker Compose przekazuje konfigurację poczty zarówno do backendu,
+jak i do queue-workera.
+
+Po zmianie zmiennych środowiskowych należy ponownie utworzyć
+odpowiednie kontenery:
+
+```bash
+docker compose up -d --force-recreate backend queue-worker
+```
+
+W środowisku wdrożeniowym należy skonfigurować rzeczywisty serwer SMTP,
+bezpieczny transport oraz zaufany adres HTTPS frontendu.
+Rzeczywiste dane dostępowe SMTP nie mogą znajdować się w repozytorium.
+
+Resetowanie hasła nie dopuszcza transportu `log`. Testy automatyczne
+korzystają z transportu `array`.
+
+### Mailpit
+
+Mailpit przechwytuje wiadomości wysyłane przez lokalne środowisko
+deweloperskie bez dostarczania ich do rzeczywistych skrzynek pocztowych.
+
+- Obraz: `axllent/mailpit:v1.34.1`.
+- SMTP: `mailpit:1025` (wewnętrzna sieć Docker).
+- Interfejs WWW: http://localhost:8025.
+- Port SMTP nie jest publikowany na hoście.
+- Interfejs WWW jest publikowany wyłącznie na `127.0.0.1`.
+- Wiadomości mogą zawierać aktywne tokeny resetowania hasła.
+  Mailpit nie powinien być udostępniany publicznie.
+
+Uruchomienie usługi:
+
+```bash
+docker compose up -d mailpit
+```
+
+Podczas uruchamiania całego środowiska Mailpit startuje automatycznie.
+Wysyłka wiadomości wymaga również działającego queue-workera.
+
+### Endpointy
+
+- `POST /api/auth/forgot-password` — inicjowanie resetowania hasła.
+- `POST /api/auth/reset-password` — ustawienie nowego hasła.
+
+Token resetujący jest ważny przez 30 minut. Poprawne wykorzystanie
+tokena zmienia hasło, unieważnia wszystkie wcześniejsze sesje JWT,
+zwiększa `auth_version` i usuwa token w jednej transakcji.
+
+Wiadomość resetująca jest przygotowana w języku polskim, a odnośnik
+jest generowany na podstawie zaufanej konfiguracji `FRONTEND_URL`.
+
+Szczegółowy kontrakt endpointów, format odnośnika oraz wymagania
+integracji frontendowej opisuje
+[kontrakt bezpieczeństwa](../docs/security-contract.md#resetowanie-hasła-25).
+
+### Czyszczenie wygasłych tokenów
+
+```bash
+docker compose exec backend php artisan auth:clear-resets users
+```
+
+Polecenie usuwa wygasłe rekordy bez naruszania ważnych tokenów.
+Wygasłe tokeny są odrzucane również przed ich fizycznym usunięciem.
+
+W środowisku wdrożeniowym należy skonfigurować cykliczne uruchamianie
+tego polecenia. Lokalny Docker Compose nie posiada obecnie osobnego
+kontenera schedulera.
+
+### Testy resetowania hasła
+
+```bash
+docker compose exec backend php artisan test --filter='ForgotPasswordTest|ResetPasswordTest|PasswordResetSecurityTest|PasswordResetConcurrencyTest'
+```
+
+Testy obejmują generowanie i hashowanie tokenów, normalizację danych,
+walidację, limity żądań, ochronę przed enumeracją kont, wygasanie,
+jednorazowość tokenów, unieważnianie sesji, rollback, szyfrowanie
+payloadu kolejki oraz bezpieczną obsługę awarii SMTP.
+
+Równoczesne wykorzystanie tokena jest testowane na PostgreSQL
+za pomocą dwóch niezależnych procesów PHP.
 
 ## Migracje
 
@@ -239,10 +348,23 @@ korzystającym z tego samego obrazu co backend, z poleceniem
 docker compose logs -f queue-worker
 ```
 
-Jedynym zadaniem kolejkowanym obecnie jest `App\Jobs\RunEchoTask`
-(demonstracyjne zadanie `/echo`, zadanie #9): maksymalnie 3 próby,
-odstępy 5 s i 15 s, timeout pojedynczej próby 30 s
-(`#[Tries(3)]`/`#[Backoff([5, 15])]`/`#[Timeout(30)]`).
+Obecnie kolejka obsługuje dwa rodzaje zadań:
+
+| Zadanie | Zastosowanie | Maksymalna liczba prób | Backoff | Timeout |
+| --- | --- | --- | --- | --- |
+| `App\Jobs\RunEchoTask` | Demonstracyjne zadanie `/echo` (#9) | 3 | 5 s, 15 s | 30 s |
+| `App\Jobs\SendPasswordResetLink` | Wysyłka wiadomości resetującej (#25) | 1 | brak | 30 s |
+
+`SendPasswordResetLink` implementuje `ShouldBeEncrypted`.
+Token resetujący powstaje dopiero podczas wykonywania zadania
+i nie jest przechowywany w payloadzie kolejki.
+
+Błąd wysyłania wiadomości resetującej nie powoduje automatycznego
+ponowienia zadania. Użytkownik może ponowić żądanie zgodnie
+z obowiązującymi limitami bezpieczeństwa.
+
+Poniższy opis ponowień, backoff i zapisywania stanu zadania
+dotyczy `RunEchoTask`.
 
 ### Dlaczego `queue:work`, a nie `queue:listen`
 
