@@ -14,7 +14,9 @@ bezpieczeństwa dla M02 (Core & Security). Model danych opisuje
 > `GET /api/tasks/{id}`.
 > Issue #25 wprowadziło resetowanie hasła, asynchroniczną wysyłkę
 > wiadomości e-mail, Mailpit oraz atomowe unieważnianie poświadczeń.
-> TOTP oraz integracja frontendowa pozostają w zakresie kolejnych Issues.
+> Issue #26 wprowadziło drugi składnik uwierzytelniania TOTP, challenge
+> drugiego etapu logowania oraz kody odzyskiwania.
+> Integracja frontendowa pozostaje w zakresie kolejnych Issues.
 > Znacznik **[M01]** oznacza zachowanie istniejące od M01,
 > a **[#N]** wskazuje Issue odpowiedzialne za dany element.
 
@@ -48,7 +50,8 @@ bezpieczeństwa dla M02 (Core & Security). Model danych opisuje
 | #30 | Konrad | User Profile & Preferences (w tym walidacja domenowa i endpointy profilu) |
 | #31 | Wszyscy | Końcowa weryfikacja M02 |
 
-Konkretne biblioteki JWT, TOTP i OpenAPI zostaną wybrane w odpowiednich Issues.
+Biblioteki: JWT — `lcobucci/jwt` (#23), TOTP — `spomky-labs/otphp` (#26).
+Biblioteka OpenAPI zostanie wybrana w #27.
 Nie wprowadzamy płatnych usług ani zależności.
 
 ## Uwierzytelnianie JWT i sesje (#23)
@@ -157,12 +160,13 @@ unikalny zapewnia **maksymalnie jeden niewykorzystany token na sesję**
   Rekord użytkownika musi zostać zablokowany jako pierwszy.
 - `LoginService::verifyCredentials()` weryfikuje pierwszy składnik
   uwierzytelniania i nie wydaje tokenów ani nie tworzy sesji.
-- W #26 po weryfikacji hasła należy sprawdzić stan TOTP przed
-  wydaniem sesji. Aktywny TOTP wymaga wydania challenge zamiast JWT.
-- W #26 wydanie sesji po poprawnej weryfikacji drugiego składnika
-  musi uwzględniać aktualność challenge oraz `auth_version`.
-- W #26 należy również zastąpić tymczasową wartość `false` pola
-  `two_factor_enabled` w `UserResource` rzeczywistym stanem TOTP.
+- **[#26]** Po weryfikacji hasła `LoginService::login()` sprawdza stan
+  TOTP przed wydaniem sesji; aktywny TOTP powoduje wydanie challenge
+  zamiast JWT (szczegóły w sekcji [TOTP](#totp-26)).
+- **[#26]** Sesja po drugim etapie jest wydawana tylko dla aktualnego
+  challenge i zgodnego `auth_version`.
+- **[#26]** Pole `two_factor_enabled` w `UserResource` odzwierciedla
+  rzeczywisty stan TOTP (tylko potwierdzona konfiguracja).
 
 Powyższe ustalenia opisują implementację #23 oraz punkty integracji
 dla kolejnych Issues. Resetowanie hasła, TOTP i autoryzacja zasobów
@@ -366,9 +370,11 @@ Nie wprowadzono nowych tabel ani migracji.
   procesów PHP korzystających z rzeczywistych blokad PostgreSQL.
 - Brak automatycznego logowania i wydawania nowych tokenów JWT.
 - Reset hasła nie zmienia roli użytkownika ani nie wyłącza TOTP.
-- Po wdrożeniu #26 logowanie po resecie nadal musi wymagać drugiego
-  składnika, jeśli TOTP jest aktywne. Zmiana `auth_version` musi również
-  unieważniać wcześniej wydane wyzwania uwierzytelniające.
+- **[#26]** Po resecie logowanie nadal wymaga drugiego składnika, jeśli
+  TOTP jest aktywne. W tej samej transakcji co zmiana hasła reset:
+  usuwa niepotwierdzoną konfigurację TOTP, pozostawia aktywną
+  konfigurację i jej kody odzyskiwania bez zmian, a przez zmianę
+  `auth_version` unieważnia wcześniej wydane challenge.
 - Nieistniejące konto oraz nieprawidłowy, wykorzystany lub wygasły token
   zwracają identyczne `422 invalid_reset_token`.
 - Mechanizm Timebox ogranicza różnice czasowe odpowiedzi, ale nie stanowi
@@ -450,15 +456,192 @@ również unieważniać powiązane tokeny resetujące.
 - Aktywacja i dezaktywacja TOTP **zwiększają `auth_version`** i unieważniają
   wcześniejsze sesje.
 
-### Docelowe tabele (implementowane w #26 — **jeszcze nie istnieją**)
+### Ustalenia implementacyjne #26
 
-- `user_two_factors`: `user_id` PK/FK, `secret` (zaszyfrowany),
-  `setup_expires_at`, `confirmed_at`, `last_used_step`, `created_at`, `updated_at`.
-- `two_factor_recovery_codes`: `id` PK, `user_id` FK (indeks), `code_hash`,
-  `created_at`, `used_at`.
-- `auth_challenges`: `id` UUID PK, `user_id` FK (indeks), `token_hash` UNIQUE,
-  `auth_version`, `purpose` (w M02: `two_factor_login`), `attempts`,
-  `created_at`, `expires_at`, `consumed_at`.
+**Biblioteka i parametry**
+
+- Biblioteka: `spomky-labs/otphp` (`^11.6`, licencja MIT), RFC 4226/6238.
+- Parametry: SHA1, 6 cyfr, okres 30 s, epoka 0 — zgodne ze standardowymi
+  aplikacjami uwierzytelniającymi (Google Authenticator, Microsoft
+  Authenticator, Aegis, 1Password itp.).
+- Konfiguracja: `backend/config/security.php`, sekcja `two_factor`
+  (wartości walidowane przy starcie serwisów; algorytm, liczba cyfr i okres
+  są stałe, bo zależą od nich aplikacje uwierzytelniające).
+- Logika: `App\Services\Auth\TotpService`, `RecoveryCodeService`,
+  `SecondFactorVerifier`, `TwoFactorChallengeService`,
+  `TwoFactorManagementService`; endpointy: `TwoFactorController`.
+
+**Sekret TOTP**
+
+- 20 bajtów z `random_bytes()` (160 bitów entropii), kodowanie Base32
+  (`A-Z2-7`, bez paddingu, 32 znaki). Każda konfiguracja dostaje nowy sekret.
+- Kolumna `user_two_factors.secret` typu `TEXT` przechowuje wartość
+  zaszyfrowaną castem Laravel `encrypted` (klucz `APP_KEY`). Sekret jest
+  w `$hidden` modelu, więc nie trafia do `toArray()` / `toJson()`.
+- Sekret i URI `otpauth` są zwracane wyłącznie w odpowiedzi
+  `POST /api/auth/2fa/setup`. URI ma postać
+  `otpauth://totp/MealMind%3A<email>?issuer=MealMind&secret=<sekret>`.
+  Dwukropek (także zapisany jako `%3A`) w adresie e-mail — dopuszczalny
+  w RFC 5321 (np. `"a:b"@example.com`, literał IPv6) — jest w etykiecie
+  zastępowany znakiem `_`, bo format etykiety `issuer:konto` nie pozwala
+  na drugi separator. Etykieta służy tylko do wyświetlania w aplikacji.
+  Backend nie generuje obrazu QR — robi to lokalnie frontend (#29).
+
+**Weryfikacja kodu i ochrona przed ponownym użyciem**
+
+- Kod jest porównywany (`hash_equals`) z kodami kroków `N-1`, `N` i `N+1`,
+  gdzie `N` to bieżący krok czasowy. Biblioteka udostępnia `verify()` z
+  parametrem `leeway`, ale jest on wyrażony w sekundach, musi być krótszy
+  niż okres i nie zwraca dopasowanego kroku — dlatego kroki sprawdzamy
+  jawnie przez `TOTP::at()`.
+- Zapisywany jest **dopasowany** krok (a nie bieżący krok zegara serwera):
+  warunkowy `UPDATE … SET last_used_step = :krok WHERE last_used_step IS NULL
+  OR last_used_step < :krok`. Kroki `<= last_used_step` są odrzucane, więc
+  zaakceptowanie kodu z kroku `N+1` blokuje kody z `N+1` i wszystkich
+  wcześniejszych kroków.
+- Ochrona jest wspólna dla wszystkich operacji używających sekretu
+  (`confirm`, `verify`, `DELETE 2fa`, `recovery-codes`). Kod użyty do
+  aktywacji nie zadziała przy następującym po niej logowaniu — użytkownik
+  może musieć poczekać na kolejny kod.
+
+**Kody odzyskiwania**
+
+- 10 kodów, każdy z 16 bajtów `random_bytes()` (128 bitów), Base32
+  `A-Z2-7` bez paddingu — dokładnie 26 znaków. Prezentowane w grupach
+  `XXXXX-XXXXX-XXXXX-XXXXX-XXXXXX`.
+- Normalizacja wejścia: usunięcie `-` i spacji ASCII, zamiana małych liter
+  ASCII na wielkie; wynik musi mieć dokładnie 26 znaków `A-Z2-7` (inne
+  białe znaki, znaki Unicode i cyfry `0`, `1`, `8`, `9` są odrzucane).
+- W bazie wyłącznie SHA-256 znormalizowanej wartości (`CHAR(64)`,
+  `UNIQUE (user_id, code_hash)`).
+- Zużycie kodu to warunkowy `UPDATE … SET used_at WHERE used_at IS NULL`
+  w tej samej transakcji co autoryzowana operacja — błąd operacji wycofuje
+  zużycie kodu.
+- Regeneracja usuwa poprzedni komplet (także niewykorzystane kody) i nie
+  zmienia `auth_version` ani sesji.
+- Kody są zwracane wyłącznie w odpowiedziach `confirm` i `recovery-codes`.
+
+**Konfiguracja, aktywacja i dezaktywacja**
+
+- Rekord `user_two_factors` jest albo niepotwierdzoną konfiguracją
+  (`setup_expires_at` ustawione, `confirmed_at = NULL`), albo aktywnym TOTP
+  (`confirmed_at` ustawione, `setup_expires_at = NULL`) — wymusza to CHECK.
+- Niepotwierdzona konfiguracja wygasa po 10 minutach. Ponowny `setup`
+  zastępuje ją nowym sekretem i nowym terminem; potwierdzonego sekretu
+  `setup` nigdy nie nadpisuje (`409 two_factor_already_enabled`).
+- `confirm` (poprawny kod) ustawia `confirmed_at`, generuje kody
+  odzyskiwania i w tej samej transakcji wywołuje
+  `CredentialInvalidationService::invalidateAll(…, 'two_factor_enabled')`:
+  `auth_version` + 1, unieważnienie **wszystkich** sesji, także bieżącej.
+- `DELETE 2fa` usuwa konfigurację i kody odzyskiwania oraz wywołuje
+  `invalidateAll(…, 'two_factor_disabled')`.
+- Brak aktywnego TOTP przy `DELETE 2fa` i `recovery-codes` →
+  `409 two_factor_not_enabled`.
+
+**Challenge drugiego etapu**
+
+- Losowe 32 bajty w Base64URL (43 znaki); w bazie wyłącznie SHA-256
+  (`auth_challenges.token_hash`). Zapisywane są `auth_version` użytkownika
+  i przeznaczenie `two_factor_login`.
+- Challenge jest przyjmowany **wyłącznie** przez `POST /api/auth/2fa/verify`:
+  nie jest JWT (odrzucany przez `AuthenticateJwt` jako `invalid_token`) i
+  nie jest refresh tokenem (`invalid_refresh_token`).
+- Kolejność sprawdzeń pod blokadą: brak / wykorzystany / wyczerpane próby /
+  inne przeznaczenie / nieaktualne `auth_version` / TOTP nieaktywne →
+  `invalid_challenge`; poza tym wygasły → `challenge_expired`; zły kod →
+  `invalid_two_factor_code`.
+- Nieudana próba zwiększa `attempts` i jest **zatwierdzana w bazie przed**
+  zwróceniem błędu (transakcja zwraca wynik, wyjątek domenowy jest rzucany
+  dopiero po commicie). Próby 1–5 ze złym kodem → `invalid_two_factor_code`;
+  po piątej challenge jest trwale niezdatny, a kolejna próba — nawet z
+  poprawnym kodem — daje `invalid_challenge`. Stała
+  `AuthChallenge::MAX_ATTEMPTS = 5` odpowiada CHECK w bazie (test parytetu).
+- Poprawny kod: w jednej transakcji zużycie kodu TOTP / kodu odzyskiwania,
+  `consumed_at` challenge i utworzenie sesji przez `AuthSessionService`.
+  Błąd tworzenia sesji wycofuje wszystkie te zmiany. Refresh cookie jest
+  dołączane do odpowiedzi dopiero po zatwierdzeniu transakcji.
+
+**Współbieżność i kolejność blokad**
+
+- Każda operacja zmieniająca stan bezpieczeństwa użytkownika zaczyna od
+  `SELECT … FOR UPDATE` na `users`. Ta blokada serializuje wszystkie
+  operacje TOTP, logowanie i reset hasła tego samego użytkownika, więc
+  dalsze blokady nie mogą się zakleszczyć między sobą. Kolejność dalszych
+  blokad w poszczególnych operacjach:
+  - `verify`: `users` → `user_two_factors` → `auth_challenges` →
+    `two_factor_recovery_codes` → `auth_sessions` → `auth_refresh_tokens`;
+  - zarządzanie (`setup`, `confirm`, `DELETE`, `recovery-codes`): `users` →
+    `user_two_factors` → `auth_sessions` (`FOR SHARE`, tylko ponowne
+    sprawdzenie bieżącej sesji) → `two_factor_recovery_codes` →
+    `auth_sessions` / `auth_refresh_tokens` (unieważnienie przez
+    `CredentialInvalidationService`). Wcześniejsze sprawdzenie sesji jest
+    odstępstwem od kolejności z `verify`; jest bezpieczne tylko dlatego, że
+    obie ścieżki najpierw blokują `users`;
+  - logowanie: `users` → `auth_challenges` albo `auth_sessions`;
+  - reset hasła: `users` → `user_two_factors` → `auth_sessions` →
+    `auth_refresh_tokens`.
+- Nowy kod blokujący te tabele **musi** najpierw zablokować wiersz `users`;
+  bez tego różnica kolejności powyżej mogłaby prowadzić do zakleszczenia.
+- Logowanie: ponowne sprawdzenie zweryfikowanego hasła i `auth_version`,
+  odczyt stanu TOTP oraz decyzja „challenge albo sesja” odbywają się pod
+  wspólną blokadą użytkownika. Aktywacja blokuje ten sam wiersz, więc
+  logowanie nie może wydać pełnej sesji po zatwierdzeniu równoczesnej
+  aktywacji. Weryfikacja hasła (#23) i decyzja o TOTP to dwie krótkie
+  transakcje — jeśli aktywacja zmieści się między nimi, logowanie kończy się
+  `401 invalid_credentials` i klient loguje się ponownie (bezpieczny wynik).
+- Operacje zarządzania (`setup`, `confirm`, `DELETE`, `recovery-codes`) po
+  uzyskaniu blokady użytkownika ponownie sprawdzają sesję (unieważnienie,
+  wygaśnięcie, zgodność `auth_version`), a operacje z `current_password` —
+  również niezmieniony hash hasła. Żądanie rozpoczęte przed resetem hasła,
+  ale wykonane po jego zatwierdzeniu, kończy się `401 session_revoked`
+  bez zmiany konfiguracji TOTP.
+- Zachowania współbieżne są weryfikowane testem dwóch niezależnych procesów
+  PHP na PostgreSQL (`TwoFactorConcurrencyTest`).
+
+**Klucz szyfrowania (`APP_KEY`)**
+
+- Utrata `APP_KEY` uniemożliwia odszyfrowanie sekretów TOTP. Laravel
+  rzuca `DecryptException`, który `SecondFactorVerifier` traktuje jak błędny
+  kod: klient dostaje `401 invalid_two_factor_code` (w `verify` próba jest
+  liczona), a w logu pojawia się ostrzeżenie
+  `TOTP secret could not be decrypted.` z samym `user_id`.
+  Kody odzyskiwania są hashowane, a nie szyfrowane, więc nadal działają:
+  użytkownik może zalogować się kodem odzyskiwania i wyłączyć TOTP
+  (`DELETE 2fa` z `recovery_code`), a następnie skonfigurować je ponownie.
+  Użytkownik bez kodów odzyskiwania traci możliwość zalogowania.
+- Rotacja klucza: nowy klucz jako `APP_KEY`, poprzedni w `APP_PREVIOUS_KEYS`
+  (lista rozdzielana przecinkami, czytana przez `config/app.php`). Laravel
+  odszyfrowuje wtedy wartości zapisane poprzednim kluczem, ale **nie
+  szyfruje ich automatycznie ponownie** — istniejące rekordy pozostają
+  zaszyfrowane starym kluczem do czasu ich ponownego zapisu (nowy `setup`).
+  Starego klucza nie wolno usuwać z `APP_PREVIOUS_KEYS`, dopóki w bazie
+  istnieją zaszyfrowane nim sekrety.
+- Obecny `docker-compose.yaml` nie przekazuje `APP_PREVIOUS_KEYS` do
+  kontenerów — rotacja w Dockerze wymaga dodania tej zmiennej do sekcji
+  `environment`. `APP_KEY` szyfruje także payload zadań
+  `ShouldBeEncrypted` (#25).
+
+**Logi**
+
+- Sekrety, URI `otpauth`, kody TOTP, kody odzyskiwania, challenge tokeny i
+  hasła nie są logowane. Parametry z tymi wartościami mają atrybut
+  `#[\SensitiveParameter]`, a nieoczekiwane wyjątki na `api/auth/*` są
+  raportowane wyłącznie z typem wyjątku (`TwoFactorLoggingTest`).
+
+### Tabele (zaimplementowane w #26)
+
+Wszystkie znaczniki czasu to `TIMESTAMPTZ`; FK do `users` z
+`ON DELETE CASCADE`. Szczegóły kolumn: [core-data-model.md](core-data-model.md#totp-26).
+
+- `user_two_factors`: `user_id` PK/FK, `secret` `TEXT` (zaszyfrowany),
+  `setup_expires_at` NULL, `confirmed_at` NULL, `last_used_step` NULL
+  (`>= 0`), `created_at`, `updated_at`.
+- `two_factor_recovery_codes`: `id` PK, `user_id` FK (indeks), `code_hash`
+  `CHAR(64)`, `created_at`, `used_at` NULL; `UNIQUE (user_id, code_hash)`.
+- `auth_challenges`: `id` UUID PK, `user_id` FK (indeks), `token_hash`
+  `CHAR(64)` UNIQUE, `auth_version` (`>= 0`), `purpose`
+  (`two_factor_login`), `attempts` (0–5), `created_at`, `expires_at`
+  (`> created_at`), `consumed_at` NULL.
 
 ## Kontrakt REST API
 
@@ -485,17 +668,17 @@ również unieważniać powiązane tokeny resetujące.
 | POST | `/api/tasks` | #24 | zaimplementowany [M01], zabezpieczony [#24] (Bearer, limit 10/min) |
 | GET | `/api/tasks/{id}` | #24 | zaimplementowany [M01], zabezpieczony [#24] (Bearer, tylko właściciel) |
 | POST | `/api/auth/register` | #23 | zaimplementowany |
-| POST | `/api/auth/login` | #23 | zaimplementowany (TOTP w #26) |
+| POST | `/api/auth/login` | #23 | zaimplementowany (drugi etap TOTP [#26]) |
 | POST | `/api/auth/refresh` | #23 | zaimplementowany |
 | POST | `/api/auth/logout` | #23 | zaimplementowany |
 | GET | `/api/auth/me` | #23 | zaimplementowany |
 | POST | `/api/auth/forgot-password` | #25 | zaimplementowany |
 | POST | `/api/auth/reset-password` | #25 | zaimplementowany |
-| POST | `/api/auth/2fa/setup` | #26 | planowany |
-| POST | `/api/auth/2fa/confirm` | #26 | planowany |
-| POST | `/api/auth/2fa/verify` | #26 | planowany |
-| DELETE | `/api/auth/2fa` | #26 | planowany |
-| POST | `/api/auth/2fa/recovery-codes` | #26 | planowany |
+| POST | `/api/auth/2fa/setup` | #26 | zaimplementowany |
+| POST | `/api/auth/2fa/confirm` | #26 | zaimplementowany |
+| POST | `/api/auth/2fa/verify` | #26 | zaimplementowany |
+| DELETE | `/api/auth/2fa` | #26 | zaimplementowany |
+| POST | `/api/auth/2fa/recovery-codes` | #26 | zaimplementowany |
 | GET | `/api/profile` | #30 | planowany |
 | PATCH | `/api/profile` | #30 | planowany |
 
@@ -570,8 +753,9 @@ Reprezentacja **nigdy** nie zawiera `password`, `remember_token`,
   `App\Services\Auth\RefreshCookieService`.
 - Cookie posiada atrybut `Secure` poza środowiskami `local` i `testing`.
 - Odpowiedź zawierająca tokeny posiada nagłówek `Cache-Control: no-store`.
-- Integracja logowania z drugim składnikiem uwierzytelniania
-  pozostaje w zakresie #26.
+- **[#26]** Dla użytkownika z potwierdzonym TOTP logowanie wydaje
+  wyłącznie challenge drugiego etapu (bez access tokena, danych
+  użytkownika i refresh cookie).
 - **Sukces bez TOTP — `200`:**
 
 ```json
@@ -651,55 +835,103 @@ Reprezentacja **nigdy** nie zawiera `password`, `remember_token`,
   `500 internal_error`.
 - Odpowiedzi sukcesu obu endpointów zawierają `Cache-Control: no-store`.
 
+#### Wspólne zasady endpointów `2fa` (#26)
+
+- Dane wejściowe są czytane wyłącznie z treści JSON (także dla `DELETE`);
+  parametry w query string są ignorowane. Żądanie bez nagłówka
+  `Content-Type` wskazującego JSON jest walidowane jak puste
+  (`422 validation_failed`), nawet jeśli jego treść jest poprawnym JSON-em
+  (ten sam wzorzec co w rejestracji i resecie hasła). W `verify` takie
+  żądanie zatrzymuje wcześniej kontrola CSRF (`403 csrf_failed`).
+- Puste stringi są traktowane jak brak wartości, więc przesłanie obu pól
+  drugiego składnika, z których jedno jest puste, daje `422`.
+- `code` — dokładnie 6 cyfr ASCII (`\A[0-9]{6}\z`, typ string).
+  `recovery_code` — string do 64 znaków; przed porównaniem usuwane są `-`
+  i spacje, litery zamieniane na wielkie, a wynik musi mieć dokładnie
+  26 znaków `A-Z2-7` (inaczej `401 invalid_two_factor_code`, nie 422).
+  Tam, gdzie przyjmowany jest drugi składnik, wymagane jest **dokładnie
+  jedno** z `code`/`recovery_code` (oba albo żadne → `422`).
+- `current_password` — string, maksymalnie 128 znaków.
+- Wszystkie odpowiedzi sukcesu mają `Cache-Control: no-store`.
+- Endpointy zarządzania (`setup`, `confirm`, `DELETE`, `recovery-codes`)
+  wymagają Bearer i nie wymagają CSRF. Jeśli sesja zostanie unieważniona
+  lub wygaśnie w trakcie żądania, odpowiedź jest taka jak z middleware
+  (`401 session_revoked`/`session_expired` z
+  `WWW-Authenticate: Bearer error="invalid_token"`). Błędne hasło lub kod
+  daje `401` **bez** tego nagłówka — to nieudane ponowne uwierzytelnienie,
+  nie utrata sesji.
+
 #### `POST /api/auth/2fa/setup` (#26)
 
-- **Auth:** Bearer + **aktualne hasło**. **Wejście:** `current_password`.
-- **Sukces — `200`:** sekret/URI `otpauth` i kod QR generowany lokalnie;
-  konfiguracja wygasa po 10 minutach.
-- **Błędy:** `401 invalid_credentials` (błędne aktualne hasło; to nie jest
-  utrata sesji — klient rozróżnia ten przypadek po `error.code`), `401`
+- **Auth:** Bearer. **Wejście:** `{"current_password": "..."}`.
+- **Sukces — `200`:**
+  `{"data": {"secret": "<32 znaki Base32>", "otpauth_uri": "otpauth://totp/MealMind%3A<email>?...", "expires_at": "2026-12-07T10:10:00Z"}}`.
+  Kod QR generuje frontend lokalnie z `otpauth_uri`. Konfiguracja wygasa
+  po 10 minutach; ponowny `setup` przed aktywacją zastępuje niepotwierdzony
+  sekret nowym (poprzedni przestaje działać).
+- **Błędy:** `401 invalid_credentials` (błędne aktualne hasło), `401`
   (brak/nieważny token), `409 two_factor_already_enabled`,
-  `422 validation_failed`, `429`.
+  `422 validation_failed`, `429 too_many_requests`.
 
 #### `POST /api/auth/2fa/confirm` (#26)
 
-- **Auth:** Bearer. **Wejście:** `code` (6 cyfr).
-- **Sukces — `200`:** aktywacja TOTP, 10 kodów odzyskiwania (jednorazowo
-  w odpowiedzi), `auth_version` zwiększone (wcześniejsze sesje unieważnione).
-- **Błędy:** `401 invalid_two_factor_code`, `409 two_factor_already_enabled`,
-  `422 validation_failed`, `429`.
+- **Auth:** Bearer. **Wejście:** `{"code": "123456"}`.
+- **Sukces — `200`:** `{"data": {"recovery_codes": ["XXXXX-XXXXX-XXXXX-XXXXX-XXXXXX", ...]}}`
+  — 10 kodów pokazanych tylko w tej odpowiedzi. TOTP zostaje aktywowane,
+  `auth_version` zwiększone, **wszystkie sesje, łącznie z bieżącą,
+  unieważnione** — klient musi zachować kody przed ponownym logowaniem.
+  Krok czasowy użytego kodu jest zapisany, więc ten sam kod nie przejdzie
+  przy następnym logowaniu (trzeba poczekać na kolejny).
+- **Błędy:** `401 invalid_two_factor_code`, `401` (brak/nieważny token),
+  `409 two_factor_already_enabled`, `409 two_factor_setup_expired`
+  (brak konfiguracji albo wygasła), `422 validation_failed`,
+  `429 too_many_requests`.
 
 #### `POST /api/auth/2fa/verify` (#26)
 
-- **Auth:** `challenge_token` (nie access JWT). **CSRF:** tak.
-- **Wejście:** `challenge_token` oraz `code` albo `recovery_code`.
-- **Sukces — `200`:** jak pomyślne logowanie
-  (`two_factor_required: false`, `access_token`, … + refresh cookie).
-- **Błędy:** `401 invalid_challenge`, `401 challenge_expired`,
-  `401 invalid_two_factor_code`, `403 csrf_failed`, `422`, `429`.
+- **Auth:** `challenge_token` z odpowiedzi logowania (nie access JWT).
+  **CSRF:** tak (sprawdzane przed limitem żądań).
+- **Wejście:** `{"challenge_token": "...", "code": "123456"}` albo
+  `{"challenge_token": "...", "recovery_code": "..."}`.
+- **Sukces — `200`:** jak pomyślne logowanie bez TOTP
+  (`two_factor_required: false`, `access_token`, `token_type`,
+  `expires_in`, `user` + refresh cookie ustawiane po zatwierdzeniu
+  transakcji). Challenge i użyty kod/krok są zużyte.
+- **Błędy:**
+  - `401 invalid_two_factor_code` — błędny kod; próba jest zapisywana
+    trwale (próby 1–5).
+  - `401 invalid_challenge` — nieznany, zużyty, wyczerpany (6. próba,
+    także z poprawnym kodem), unieważniony przez zmianę `auth_version`
+    albo TOTP zostało wyłączone.
+  - `401 challenge_expired` — challenge poza tym ważny, ale po czasie.
+  - `403 csrf_failed`, `422 validation_failed`, `429 too_many_requests`.
 
 #### `DELETE /api/auth/2fa` (#26)
 
 - **Auth:** Bearer + ponowne potwierdzenie tożsamości: **aktualne hasło
   oraz kod TOTP albo kod odzyskiwania**.
 - **Wejście (JSON w treści `DELETE`):** `current_password` oraz dokładnie
-  jedno z: `code` (6 cyfr TOTP) albo `recovery_code`.
-- **Sukces — `200`** `{"data": {"success": true}}`; `auth_version`
-  zwiększone (wcześniejsze sesje unieważnione).
+  jedno z `code`/`recovery_code`.
+- **Sukces — `200`** `{"data": {"success": true}}`; sekret i kody
+  odzyskiwania usunięte, `auth_version` zwiększone, wszystkie sesje
+  (łącznie z bieżącą) unieważnione.
 - **Błędy:** `401 invalid_credentials` (błędne hasło),
   `401 invalid_two_factor_code`, `401` (brak/nieważny token),
-  `422 validation_failed`, `429`.
+  `409 two_factor_not_enabled`, `422 validation_failed`,
+  `429 too_many_requests`.
 
 #### `POST /api/auth/2fa/recovery-codes` (#26)
 
 - **Auth:** Bearer + ponowne potwierdzenie tożsamości: **aktualne hasło
   oraz kod TOTP albo kod odzyskiwania**.
-- **Wejście:** `current_password` oraz dokładnie jedno z: `code`
-  albo `recovery_code`.
-- **Sukces — `200`:** nowy komplet 10 kodów (poprzednie przestają działać),
-  pokazany jednorazowo.
+- **Wejście:** `current_password` oraz dokładnie jedno z
+  `code`/`recovery_code`.
+- **Sukces — `200`:** `{"data": {"recovery_codes": [...]}}` — nowy
+  komplet 10 kodów, pokazany jednorazowo; poprzednie przestają działać.
+  `auth_version` **nie** jest zmieniane, sesje pozostają ważne.
 - **Błędy:** `401 invalid_credentials`, `401 invalid_two_factor_code`,
-  `401` (brak/nieważny token), `422 validation_failed`, `429`.
+  `401` (brak/nieważny token), `409 two_factor_not_enabled`,
+  `422 validation_failed`, `429 too_many_requests`.
 
 #### `GET /api/profile`, `PATCH /api/profile` (#30)
 
@@ -761,14 +993,16 @@ Reprezentacja **nigdy** nie zawiera `password`, `remember_token`,
 | 401 | `session_expired` | Sesja wygasła | zaimplementowany [#23] |
 | 401 | `invalid_refresh_token` | Nieprawidłowy refresh token | zaimplementowany [#23] |
 | 401 | `refresh_token_reused` | Ponowne użycie refresh tokena; sesja unieważniona | zaimplementowany [#23] |
-| 401 | `invalid_challenge` | Nieprawidłowy challenge TOTP | planowany [#26] |
-| 401 | `challenge_expired` | Challenge TOTP wygasł | planowany [#26] |
-| 401 | `invalid_two_factor_code` | Zły kod TOTP lub odzyskiwania | planowany [#26] |
+| 401 | `invalid_challenge` | Nieprawidłowy challenge TOTP | zaimplementowany [#26] |
+| 401 | `challenge_expired` | Challenge TOTP wygasł | zaimplementowany [#26] |
+| 401 | `invalid_two_factor_code` | Zły kod TOTP lub odzyskiwania | zaimplementowany [#26] |
 | 403 | `forbidden` | Brak uprawnień (np. Gate `access-admin`) | zaimplementowany [#23], Policies i Gates [#24] |
 | 403 | `csrf_failed` | Nieudana kontrola CSRF | zaimplementowany [#23] |
 | 404 | `not_found` | Nieznana trasa lub zasób, także cudzy zasób prywatny (ta sama odpowiedź) | zaimplementowany [M01], odmowy Policies [#24] |
 | 405 | `method_not_allowed` | Metoda niedozwolona | zaimplementowany [M01] |
-| 409 | `two_factor_already_enabled` | TOTP już aktywne | planowany [#26] |
+| 409 | `two_factor_already_enabled` | TOTP już aktywne | zaimplementowany [#26] |
+| 409 | `two_factor_not_enabled` | Operacja wymaga aktywnego TOTP | zaimplementowany [#26] |
+| 409 | `two_factor_setup_expired` | Brak konfiguracji TOTP do potwierdzenia albo wygasła | zaimplementowany [#26] |
 | 422 | `validation_failed` | Błąd walidacji (z `error.details`) | zaimplementowany [M01] |
 | 422 | `invalid_reset_token` | Nieprawidłowy, wykorzystany lub wygasły token resetu albo nieistniejące konto | zaimplementowany [#25] |
 | 429 | `too_many_requests` | Limit żądań (z `Retry-After`) | zaimplementowany [#23] |
@@ -819,7 +1053,19 @@ kodu.
   - Limity działają niezależnie od istnienia konta.
   - Dodatkowo Password Broker ogranicza generowanie kolejnego tokena
     dla użytkownika do jednego na 60 sekund.
-- Limity endpointów TOTP pozostają w zakresie #26.
+- **Stan implementacji [#26]:** limity TOTP (`config/security.php`,
+  `AuthRateLimits`):
+  - `auth-2fa-manage`: 5 / minutę na użytkownika (`user:<id>`), jeden
+    wspólny budżet dla `setup`, `confirm`, `DELETE 2fa` i
+    `recovery-codes` (`two_factor_manage`). Działa po `AuthenticateJwt`.
+  - `auth-2fa-verify`: 10 / minutę na użytkownika (`user:<id>`), który jest
+    ustalany z `challenge_token` — budżet jest wspólny dla wszystkich
+    challenge użytkownika, więc nowe logowanie go nie resetuje
+    (`two_factor_verify`). Nieznany token jest liczony zastępczo według IP
+    (`unknown-challenge:<ip>`). Kontrola CSRF działa przed limiterem
+    (żądanie bez CSRF dostaje `403`, nie zużywa limitu).
+  - Niezależnie od limitera challenge przyjmuje najwyżej 5 błędnych prób
+    (`auth_challenges.attempts`).
 - **Znane ryzyko (do uzgodnienia z frontendem, #29):** demonstracyjny polling
   `useTaskPolling.ts` odpytuje `GET /api/tasks/{id}` co ok. 1 s, a limit
   dla tego endpointu wynosi 60 / minutę na użytkownika, więc długo trwające

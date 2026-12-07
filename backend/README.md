@@ -37,8 +37,11 @@ Zaimplementowano resetowanie hasła (#25) z wykorzystaniem Laravel
 Password Broker, asynchronicznej wysyłki wiadomości e-mail, Mailpit,
 jednorazowych tokenów oraz atomowego unieważniania sesji JWT.
 
-TOTP (#26) oraz funkcjonalności biznesowe pozostają w zakresie
-kolejnych zadań.
+Zaimplementowano drugi składnik uwierzytelniania TOTP (#26): konfigurację
+i aktywację TOTP, dwuetapowe logowanie z challenge, kody odzyskiwania,
+wyłączanie TOTP oraz ochronę przed ponownym użyciem kodów.
+
+Funkcjonalności biznesowe pozostają w zakresie kolejnych zadań.
 
 ## Wymagania
 
@@ -147,6 +150,11 @@ docker compose up -d --force-recreate backend queue-worker
 | POST | `/api/auth/forgot-password` | publiczny |
 | POST | `/api/auth/reset-password` | publiczny, token resetujący |
 | GET | `/api/auth/me` | Bearer JWT |
+| POST | `/api/auth/2fa/setup` | Bearer JWT, aktualne hasło |
+| POST | `/api/auth/2fa/confirm` | Bearer JWT, kod TOTP |
+| POST | `/api/auth/2fa/verify` | `challenge_token`, CSRF |
+| DELETE | `/api/auth/2fa` | Bearer JWT, hasło + kod TOTP/odzyskiwania |
+| POST | `/api/auth/2fa/recovery-codes` | Bearer JWT, hasło + kod TOTP/odzyskiwania |
 
 Szczegółowe formaty żądań, odpowiedzi, błędów oraz limity opisano
 w [kontrakcie bezpieczeństwa](../docs/security-contract.md).
@@ -286,6 +294,119 @@ payloadu kolejki oraz bezpieczną obsługę awarii SMTP.
 
 Równoczesne wykorzystanie tokena jest testowane na PostgreSQL
 za pomocą dwóch niezależnych procesów PHP.
+
+## TOTP — drugi składnik uwierzytelniania (#26)
+
+Biblioteka: `spomky-labs/otphp`. Kontrakt endpointów, kody błędów,
+transakcje i kolejność blokad opisuje
+[kontrakt bezpieczeństwa](../docs/security-contract.md#totp-26), a tabele
+[model danych](../docs/core-data-model.md#totp-26).
+
+### Konfiguracja
+
+Parametry są w `config/security.php` (bez zmiennych środowiskowych):
+
+| Klucz | Wartość |
+| --- | --- |
+| `two_factor.issuer` | `MealMind` |
+| `two_factor.digits` / `period_seconds` / `window_steps` | `6` / `30` / `1` (kroki N-1, N, N+1) |
+| `two_factor.secret_bytes` | `20` (160 bitów, Base32 bez paddingu) |
+| `two_factor.setup_ttl_seconds` | `600` |
+| `two_factor.challenge_ttl_seconds` | `300` |
+| `two_factor.recovery_codes_count` / `recovery_code_bytes` | `10` / `16` |
+| `rate_limits.two_factor_manage` | 5 / minutę na użytkownika (setup, confirm, DELETE, recovery-codes) |
+| `rate_limits.two_factor_verify` | 10 / minutę na użytkownika (wszystkie jego challenge) |
+
+### Sekrety TOTP a `APP_KEY`
+
+Sekret TOTP jest zapisany w `user_two_factors.secret` zaszyfrowany kluczem
+`APP_KEY` (cast `encrypted`).
+
+- **Utrata `APP_KEY`** oznacza, że sekretów nie da się odszyfrować:
+  kod TOTP jest odrzucany jako `401 invalid_two_factor_code` (w logu
+  ostrzeżenie `TOTP secret could not be decrypted.` z samym `user_id`),
+  a użytkownik może się zalogować tylko kodem odzyskiwania i powinien
+  ponownie skonfigurować TOTP.
+- **Rotacja `APP_KEY`:** poprzedni klucz trzeba podać w `APP_PREVIOUS_KEYS`
+  (lista po przecinku), inaczej istniejące sekrety staną się nieczytelne.
+  Laravel odszyfrowuje wtedy starym kluczem, ale **nie** szyfruje wartości
+  ponownie nowym kluczem — stary klucz musi pozostać w `APP_PREVIOUS_KEYS`.
+  `docker-compose.yaml` nie przekazuje obecnie tej zmiennej do kontenerów.
+- Sekret, `otpauth_uri`, kody TOTP, kody odzyskiwania i `challenge_token`
+  nie trafiają do logów.
+
+### Ręczna weryfikacja bez frontendu (PowerShell)
+
+Procedura zakłada uruchomione środowisko (`docker compose up -d`). Kod TOTP
+jest generowany w kontenerze przez `TotpService`, więc aplikacja
+uwierzytelniająca nie jest potrzebna. Sekret jest przekazywany do kontenera
+przez zmienną środowiskową, a nie w treści polecenia.
+
+```powershell
+$api = 'http://localhost:8000/api'
+$csrf = @{ 'Origin' = 'http://localhost:5173'; 'X-MealMind-CSRF' = '1' }
+$email = 'totp-demo@example.com'
+$password = 'totp-demo-password-2026'
+
+$null = Invoke-RestMethod -Method Post -Uri "$api/auth/register" -ContentType 'application/json' -Body (@{ name = 'TOTP Demo'; email = $email; password = $password; password_confirmation = $password } | ConvertTo-Json)
+
+$login = Invoke-RestMethod -Method Post -Uri "$api/auth/login" -Headers $csrf -ContentType 'application/json' -Body (@{ email = $email; password = $password } | ConvertTo-Json)
+$bearer = @{ Authorization = "Bearer $($login.data.access_token)" }
+
+$setup = Invoke-RestMethod -Method Post -Uri "$api/auth/2fa/setup" -Headers $bearer -ContentType 'application/json' -Body (@{ current_password = $password } | ConvertTo-Json)
+$setup.data.otpauth_uri
+
+$env:TOTP_SECRET = $setup.data.secret
+$code = docker compose exec -T -e TOTP_SECRET backend php artisan tinker --execute='$t = app(App\Services\Auth\TotpService::class); echo $t->codeForStep(getenv(''TOTP_SECRET''), $t->currentStep());'
+
+$confirm = Invoke-RestMethod -Method Post -Uri "$api/auth/2fa/confirm" -Headers $bearer -ContentType 'application/json' -Body (@{ code = $code } | ConvertTo-Json)
+$recoveryCodes = $confirm.data.recovery_codes
+```
+
+`confirm` zwraca 10 kodów odzyskiwania i unieważnia wszystkie sesje, także
+bieżącą. Kolejne logowanie wymaga drugiego etapu. Kod z aktywacji jest już
+zużyty, dlatego procedura używa kodu z następnego kroku czasowego
+(`currentStep() + 1`, mieści się w oknie ±1):
+
+```powershell
+$second = Invoke-RestMethod -Method Post -Uri "$api/auth/login" -Headers $csrf -ContentType 'application/json' -Body (@{ email = $email; password = $password } | ConvertTo-Json)
+$second.data.two_factor_required
+
+$next = docker compose exec -T -e TOTP_SECRET backend php artisan tinker --execute='$t = app(App\Services\Auth\TotpService::class); echo $t->codeForStep(getenv(''TOTP_SECRET''), $t->currentStep() + 1);'
+$session = Invoke-RestMethod -Method Post -Uri "$api/auth/2fa/verify" -Headers $csrf -ContentType 'application/json' -Body (@{ challenge_token = $second.data.challenge_token; code = $next } | ConvertTo-Json)
+
+$bearer = @{ Authorization = "Bearer $($session.data.access_token)" }
+(Invoke-RestMethod -Uri "$api/auth/me" -Headers $bearer).data.user | ConvertTo-Json -Compress
+```
+
+`/me` zwraca `"two_factor_enabled":true`. Regeneracja kodów odzyskiwania
+i wyłączenie TOTP (każde zużywa jeden kod odzyskiwania):
+
+```powershell
+$regenerated = Invoke-RestMethod -Method Post -Uri "$api/auth/2fa/recovery-codes" -Headers $bearer -ContentType 'application/json' -Body (@{ current_password = $password; recovery_code = $recoveryCodes[0] } | ConvertTo-Json)
+$regenerated.data.recovery_codes.Count
+
+(Invoke-RestMethod -Method Delete -Uri "$api/auth/2fa" -Headers $bearer -ContentType 'application/json' -Body (@{ current_password = $password; recovery_code = $regenerated.data.recovery_codes[0] } | ConvertTo-Json)).data | ConvertTo-Json -Compress
+```
+
+Sprzątanie (usuwa konto demonstracyjne wraz z danymi TOTP, `ON DELETE CASCADE`):
+
+```powershell
+Remove-Item Env:TOTP_SECRET
+docker compose exec -T backend php artisan tinker --execute='App\Models\User::query()->where(''email'', ''totp-demo@example.com'')->delete();'
+```
+
+### Testy TOTP
+
+```bash
+docker compose exec backend php artisan test --filter='TwoFactor'
+```
+
+Testy obejmują schemat i ograniczenia bazy (SQLSTATE), wektory RFC 6238,
+okno kroków i replay między endpointami, kody odzyskiwania, logowanie
+dwuetapowe, licznik prób, limity żądań, integrację z resetem hasła,
+rollback, brak sekretów w odpowiedziach i logach oraz współbieżność na
+PostgreSQL (dwa niezależne procesy PHP).
 
 ## Migracje
 

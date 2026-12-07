@@ -6,21 +6,32 @@ use App\Exceptions\Auth\InvalidAuthSession;
 use App\Exceptions\Auth\InvalidCredentials;
 use App\Models\AuthSession;
 use App\Models\User;
+use App\Models\UserTwoFactor;
+use Illuminate\Support\Facades\DB;
 
 class LoginService
 {
     public function __construct(
         private readonly PasswordService $passwordService,
         private readonly AuthSessionService $authSessionService,
+        private readonly TwoFactorChallengeService $challengeService,
     ) {}
 
     /**
+     * Without TOTP the result holds a full session; with confirmed TOTP
+     * it holds only a second-step challenge (#26).
+     *
      * @return array{
+     *     two_factor_required: false,
      *     user: User,
      *     session: AuthSession,
      *     access_token: string,
      *     expires_in: int,
      *     refresh_token: string
+     * }|array{
+     *     two_factor_required: true,
+     *     challenge_token: string,
+     *     expires_in: int
      * }
      */
     public function login(
@@ -32,21 +43,52 @@ class LoginService
             $password
         );
 
-        // Issue #26: check confirmed TOTP and issue a login challenge
-        // instead of creating a session when a second factor is required.
+        // Re-checking the verified credentials, reading the TOTP state and
+        // deciding between a challenge and a full session happen under one
+        // lock of the user. TOTP activation locks the same row first, so a
+        // login can never observe "TOTP disabled" and then issue a session
+        // after a concurrent activation has committed.
+        return DB::transaction(function () use ($verifiedUser) {
+            $user = User::query()
+                ->whereKey($verifiedUser->getKey())
+                ->lockForUpdate()
+                ->first();
 
-        try {
-            $issued = $this->authSessionService->create(
-                $verifiedUser
-            );
-        } catch (InvalidAuthSession) {
-            throw new InvalidCredentials;
-        }
+            if (
+                $user === null
+                || $user->auth_version !== $verifiedUser->auth_version
+                || ! hash_equals(
+                    $user->getAuthPassword(),
+                    $verifiedUser->getAuthPassword()
+                )
+            ) {
+                throw new InvalidCredentials;
+            }
 
-        return [
-            'user' => $verifiedUser,
-            ...$issued,
-        ];
+            $twoFactorEnabled = UserTwoFactor::query()
+                ->whereKey($user->id)
+                ->whereNotNull('confirmed_at')
+                ->exists();
+
+            if ($twoFactorEnabled) {
+                return [
+                    'two_factor_required' => true,
+                    ...$this->challengeService->issue($user),
+                ];
+            }
+
+            try {
+                $issued = $this->authSessionService->create($user);
+            } catch (InvalidAuthSession) {
+                throw new InvalidCredentials;
+            }
+
+            return [
+                'two_factor_required' => false,
+                'user' => $user,
+                ...$issued,
+            ];
+        });
     }
 
     /**

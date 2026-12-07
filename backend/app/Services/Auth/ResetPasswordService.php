@@ -4,6 +4,7 @@ namespace App\Services\Auth;
 
 use App\Exceptions\Auth\InvalidResetToken;
 use App\Models\User;
+use App\Models\UserTwoFactor;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
@@ -57,6 +58,15 @@ class ResetPasswordService
                                 ->hash($password),
                             'remember_token' => Str::random(60),
                         ])->save();
+
+                        // #26: drop an unconfirmed TOTP setup. A confirmed
+                        // second factor and its recovery codes stay; pending
+                        // login challenges are invalidated by the
+                        // auth_version change below.
+                        UserTwoFactor::query()
+                            ->whereKey($user->id)
+                            ->whereNull('confirmed_at')
+                            ->delete();
 
                         $this->credentialInvalidationService
                             ->invalidateAll(

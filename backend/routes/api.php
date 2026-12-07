@@ -6,6 +6,7 @@ use App\Http\Controllers\Auth\MeController;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\Auth\ResetPasswordController;
 use App\Http\Controllers\Auth\SessionController;
+use App\Http\Controllers\Auth\TwoFactorController;
 use App\Http\Controllers\TaskController;
 use App\Http\Middleware\AuthenticateJwt;
 use App\Http\Middleware\EnsureAuthCsrf;
@@ -75,6 +76,39 @@ Route::prefix('auth')->group(function () {
         ->middleware(
             ThrottleAuthRequests::class.':auth-reset-password'
         );
+
+    // TOTP (#26). Management operations share one per-user limit.
+    Route::post('/2fa/setup', [TwoFactorController::class, 'setup'])
+        ->middleware([
+            AuthenticateJwt::class,
+            ThrottleAuthRequests::class.':auth-2fa-manage',
+        ]);
+
+    Route::post('/2fa/confirm', [TwoFactorController::class, 'confirm'])
+        ->middleware([
+            AuthenticateJwt::class,
+            ThrottleAuthRequests::class.':auth-2fa-manage',
+        ]);
+
+    Route::delete('/2fa', [TwoFactorController::class, 'disable'])
+        ->middleware([
+            AuthenticateJwt::class,
+            ThrottleAuthRequests::class.':auth-2fa-manage',
+        ]);
+
+    Route::post('/2fa/recovery-codes', [TwoFactorController::class, 'regenerateRecoveryCodes'])
+        ->middleware([
+            AuthenticateJwt::class,
+            ThrottleAuthRequests::class.':auth-2fa-manage',
+        ]);
+
+    // Second login step: issues the refresh cookie, so CSRF is checked
+    // before the rate limiter (see bootstrap/app.php).
+    Route::post('/2fa/verify', [TwoFactorController::class, 'verify'])
+        ->middleware([
+            EnsureAuthCsrf::class,
+            ThrottleAuthRequests::class.':auth-2fa-verify',
+        ]);
 
     Route::get('/me', MeController::class)
         ->middleware([

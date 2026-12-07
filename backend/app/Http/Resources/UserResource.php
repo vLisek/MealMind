@@ -14,7 +14,10 @@ class UserResource extends JsonResource
             'name' => $this->name,
             'email' => $this->email,
             'role' => $this->role->value,
-            'two_factor_enabled' => false,
+            // Only a confirmed configuration counts; a pending setup does not.
+            'two_factor_enabled' => $this->resource->twoFactor()
+                ->whereNotNull('confirmed_at')
+                ->exists(),
         ];
     }
 }
