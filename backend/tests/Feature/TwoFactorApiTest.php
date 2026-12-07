@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\AuthenticatesWithJwt;
@@ -462,6 +463,160 @@ class TwoFactorApiTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('error.code', 'validation_failed')
             ->assertJsonValidationErrors([$field], 'error.details');
+    }
+
+    // ----- content type and empty second factor -----------------------------
+
+    /**
+     * Send a JSON-encoded body with an arbitrary Content-Type.
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, string>  $headers
+     */
+    private function sendRaw(string $method, string $uri, array $payload, array $headers, string $contentType): TestResponse
+    {
+        return $this->call(
+            $method,
+            $uri,
+            [],
+            [],
+            [],
+            $this->transformHeadersToServerVars($headers + [
+                'Content-Type' => $contentType,
+                'Accept' => 'application/json',
+            ]),
+            json_encode($payload, JSON_THROW_ON_ERROR)
+        );
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function nonJsonContentTypes(): array
+    {
+        return [
+            'text/plain' => ['text/plain'],
+            'form' => ['application/x-www-form-urlencoded'],
+        ];
+    }
+
+    #[DataProvider('nonJsonContentTypes')]
+    public function test_management_requests_without_json_content_type_are_rejected(string $contentType): void
+    {
+        $user = $this->createUser();
+        $headers = $this->bearer($user);
+
+        // Setup: a valid body, but not declared as JSON.
+        $this->assertError(
+            $this->sendRaw('POST', '/api/auth/2fa/setup', ['current_password' => self::PASSWORD], $headers, $contentType),
+            422,
+            'validation_failed'
+        );
+        $this->assertDatabaseCount('user_two_factors', 0);
+
+        // Confirm of a pending setup.
+        $secret = $this->postJson('/api/auth/2fa/setup', ['current_password' => self::PASSWORD], $headers)
+            ->assertOk()
+            ->json('data.secret');
+
+        $this->assertError(
+            $this->sendRaw('POST', '/api/auth/2fa/confirm', ['code' => $this->totpCode($secret)], $headers, $contentType),
+            422,
+            'validation_failed'
+        );
+        $this->assertDatabaseHas('user_two_factors', ['user_id' => $user->id, 'confirmed_at' => null]);
+
+        // Recovery codes and deactivation of an enabled configuration.
+        DB::table('user_two_factors')->delete();
+        ['recovery_codes' => $codes] = $this->enableTwoFactor($user);
+
+        foreach ([['POST', '/api/auth/2fa/recovery-codes'], ['DELETE', '/api/auth/2fa']] as [$method, $uri]) {
+            $this->assertError(
+                $this->sendRaw($method, $uri, ['current_password' => self::PASSWORD, 'recovery_code' => $codes[0]], $headers, $contentType),
+                422,
+                'validation_failed'
+            );
+        }
+
+        $this->assertDatabaseCount('user_two_factors', 1);
+        $this->assertSame(0, DB::table('two_factor_recovery_codes')->whereNotNull('used_at')->count());
+        $this->getJson('/api/auth/me', $headers)->assertOk();
+    }
+
+    #[DataProvider('nonJsonContentTypes')]
+    public function test_verify_without_json_content_type_is_rejected(string $contentType): void
+    {
+        $user = $this->createUser();
+        ['secret' => $secret] = $this->enableTwoFactor($user);
+        $token = $this->challengeToken($user);
+
+        // EnsureAuthCsrf requires exactly application/json, so the request
+        // is rejected before validation.
+        $this->assertError(
+            $this->sendRaw('POST', '/api/auth/2fa/verify', [
+                'challenge_token' => $token,
+                'code' => $this->totpCode($secret),
+            ], $this->csrfHeaders(), $contentType),
+            403,
+            'csrf_failed'
+        );
+
+        $this->assertNull($this->lastUsedStep($user));
+        $this->assertSame(0, DB::table('auth_challenges')->whereNotNull('consumed_at')->count());
+        $this->assertSame(0, DB::table('auth_sessions')->whereNull('revoked_at')->count());
+    }
+
+    /**
+     * Both second-factor fields sent, one of them an empty string.
+     *
+     * @return array<string, array{string, bool}>
+     */
+    public static function emptySecondFactorCases(): array
+    {
+        return [
+            'empty code, JSON' => ['code', true],
+            'empty recovery code, JSON' => ['recovery_code', true],
+            'empty code, text/plain' => ['code', false],
+            'empty recovery code, text/plain' => ['recovery_code', false],
+        ];
+    }
+
+    #[DataProvider('emptySecondFactorCases')]
+    public function test_both_second_factor_fields_with_one_empty_are_rejected(string $emptyField, bool $json): void
+    {
+        $user = $this->createUser();
+        ['secret' => $secret, 'recovery_codes' => $codes] = $this->enableTwoFactor($user);
+        $headers = $this->bearer($user);
+
+        $factor = [
+            'code' => $this->totpCode($secret),
+            'recovery_code' => $codes[0],
+            $emptyField => '',
+        ];
+
+        $send = fn (string $method, string $uri, array $payload, array $requestHeaders) => $json
+            ? $this->json($method, $uri, $payload, $requestHeaders)
+            : $this->sendRaw($method, $uri, $payload, $requestHeaders, 'text/plain');
+
+        $verify = $send('POST', '/api/auth/2fa/verify', ['challenge_token' => $this->challengeToken($user), ...$factor], $this->csrfHeaders());
+
+        // Without a JSON content type, verify stops at the CSRF check.
+        $json
+            ? $this->assertError($verify, 422, 'validation_failed')
+            : $this->assertError($verify, 403, 'csrf_failed');
+
+        foreach ([
+            $send('POST', '/api/auth/2fa/recovery-codes', ['current_password' => self::PASSWORD, ...$factor], $headers),
+            $send('DELETE', '/api/auth/2fa', ['current_password' => self::PASSWORD, ...$factor], $headers),
+        ] as $response) {
+            $this->assertError($response, 422, 'validation_failed');
+        }
+
+        // Nothing was consumed and TOTP is still enabled.
+        $this->assertNull($this->lastUsedStep($user));
+        $this->assertSame(0, DB::table('two_factor_recovery_codes')->whereNotNull('used_at')->count());
+        $this->assertSame(0, DB::table('auth_challenges')->whereNotNull('consumed_at')->count());
+        $this->assertDatabaseCount('user_two_factors', 1);
     }
 
     // ----- rate limiting ----------------------------------------------------

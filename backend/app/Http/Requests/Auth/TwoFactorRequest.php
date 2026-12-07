@@ -15,9 +15,17 @@ abstract class TwoFactorRequest extends FormRequest
         return true;
     }
 
+    /**
+     * Same pattern as RegisterRequest and ResetPasswordRequest. json()
+     * decodes the raw body regardless of Content-Type, and only JSON
+     * requests pass through ConvertEmptyStringsToNull, so anything else
+     * is validated as an empty payload (422).
+     */
     public function validationData(): array
     {
-        return $this->json()->all();
+        return $this->isJson()
+            ? $this->json()->all()
+            : [];
     }
 
     /**

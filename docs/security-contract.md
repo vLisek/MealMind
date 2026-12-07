@@ -838,7 +838,13 @@ Reprezentacja **nigdy** nie zawiera `password`, `remember_token`,
 #### Wspólne zasady endpointów `2fa` (#26)
 
 - Dane wejściowe są czytane wyłącznie z treści JSON (także dla `DELETE`);
-  parametry w query string są ignorowane.
+  parametry w query string są ignorowane. Żądanie bez nagłówka
+  `Content-Type` wskazującego JSON jest walidowane jak puste
+  (`422 validation_failed`), nawet jeśli jego treść jest poprawnym JSON-em
+  (ten sam wzorzec co w rejestracji i resecie hasła). W `verify` takie
+  żądanie zatrzymuje wcześniej kontrola CSRF (`403 csrf_failed`).
+- Puste stringi są traktowane jak brak wartości, więc przesłanie obu pól
+  drugiego składnika, z których jedno jest puste, daje `422`.
 - `code` — dokładnie 6 cyfr ASCII (`\A[0-9]{6}\z`, typ string).
   `recovery_code` — string do 64 znaków; przed porównaniem usuwane są `-`
   i spacje, litery zamieniane na wielkie, a wynik musi mieć dokładnie
