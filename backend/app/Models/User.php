@@ -95,6 +95,30 @@ class User extends Authenticatable
         return $this->hasMany(TaskRun::class);
     }
 
+    /**
+     * @return HasOne<UserTwoFactor, $this>
+     */
+    public function twoFactor(): HasOne
+    {
+        return $this->hasOne(UserTwoFactor::class);
+    }
+
+    /**
+     * @return HasMany<TwoFactorRecoveryCode, $this>
+     */
+    public function recoveryCodes(): HasMany
+    {
+        return $this->hasMany(TwoFactorRecoveryCode::class);
+    }
+
+    /**
+     * @return HasMany<AuthChallenge, $this>
+     */
+    public function authChallenges(): HasMany
+    {
+        return $this->hasMany(AuthChallenge::class);
+    }
+
     public function isAdmin(): bool
     {
         return $this->role === UserRole::Admin;
