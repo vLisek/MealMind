@@ -12,8 +12,9 @@ bezpieczeństwa dla M02 (Core & Security). Model danych opisuje
 > Issue #24 wprowadziło autoryzację zasobów (Policies, Gates, własność
 > zadań asynchronicznych) i zabezpieczenie `POST /api/tasks` oraz
 > `GET /api/tasks/{id}`.
-> Reset hasła, TOTP oraz integracja frontendowa pozostają w zakresie
-> kolejnych Issues.
+> Issue #25 wprowadziło resetowanie hasła, asynchroniczną wysyłkę
+> wiadomości e-mail, Mailpit oraz atomowe unieważnianie poświadczeń.
+> TOTP oraz integracja frontendowa pozostają w zakresie kolejnych Issues.
 > Znacznik **[M01]** oznacza zachowanie istniejące od M01,
 > a **[#N]** wskazuje Issue odpowiedzialne za dany element.
 
@@ -308,22 +309,128 @@ własności.
 
 ## Resetowanie hasła (#25)
 
-- Wykorzystujemy istniejący **Laravel Password Broker** i tabelę
-  `password_reset_tokens` [M01].
-- Token ważny **30 minut** (obecna konfiguracja `auth.passwords.users.expire`
-  to 60 minut — do zmiany w #25).
-- **Jednorazowość odporna na równoczesne żądania.**
-- Brak ujawniania, czy konto istnieje (identyczna odpowiedź dla znanego
-  i nieznanego adresu).
-- Po resecie: **unieważnienie wszystkich wcześniejszych sesji** i
-  **zwiększenie `auth_version`**; **brak automatycznego logowania**.
-- Reset hasła **nie wyłącza TOTP**.
-- Mailpit służy do lokalnego testowania wiadomości.
-- Pełna weryfikacja adresów e-mail pozostaje **poza M02**. Zmiana adresu
-  e-mail wymaga osobnego, bezpiecznego mechanizmu i nie jest częścią
-  podstawowej edycji profilu.
+Mechanizm resetowania hasła został zaimplementowany w #25 z wykorzystaniem
+Laravel Password Broker oraz istniejącej tabeli `password_reset_tokens` [M01].
+Nie wprowadzono nowych tabel ani migracji.
+
+### Tokeny resetujące
+
+- Token jest generowany przez Laravel Password Broker i ma postać
+  64 małych znaków szesnastkowych.
+- Tokeny są przechowywane wyłącznie w postaci hashy Argon2id.
+- Czas ważności tokena wynosi **30 minut**.
+- Minimalny odstęp pomiędzy wygenerowaniem kolejnych tokenów dla tego samego
+  użytkownika wynosi 60 sekund (throttle Password Broker).
+- Wygenerowanie nowego tokena unieważnia poprzedni.
 - Adresy w `password_reset_tokens` (klucz główny `email`) są znormalizowane
-  tak samo jak `users.email` (małe litery, bez spacji).
+  tak samo jak `users.email` przez `User::normalizeEmail()`.
+- Wygasłe tokeny są odrzucane niezależnie od fizycznego usunięcia rekordu.
+- Usuwanie wygasłych tokenów zapewnia polecenie `php artisan auth:clear-resets users`.
+
+### Inicjowanie resetowania hasła
+
+- `POST /api/auth/forgot-password` przyjmuje poprawnie zwalidowany adres
+  e-mail i przekazuje zadanie `App\Jobs\SendPasswordResetLink` do kolejki.
+- Kontroler nie sprawdza istnienia użytkownika. Poprawne żądania dotyczące
+  istniejących i nieistniejących kont zwracają identyczne HTTP 200.
+- Asynchroniczne wykonanie ogranicza możliwość enumeracji kont na podstawie
+  czasu odpowiedzi API.
+- Job implementuje `ShouldQueue` oraz `ShouldBeEncrypted`.
+- Payload zadania zawiera adres e-mail, ale nie zawiera tokena resetującego.
+- Token powstaje dopiero w `ForgotPasswordService`, po zablokowaniu rekordu
+  użytkownika w transakcji PostgreSQL.
+- Wiadomość jest wysyłana po zatwierdzeniu transakcji.
+- Zadanie ma maksymalnie jedną próbę wykonania i timeout 30 sekund.
+- Niepowodzenie dostarczenia wiadomości nie zmienia wcześniej zwróconej
+  odpowiedzi API. Użytkownik może ponowić żądanie zgodnie z limiterami
+  i throttlem Password Broker.
+
+### Wykonanie resetowania hasła
+
+- `POST /api/auth/reset-password` wykorzystuje `ResetPasswordService`
+  oraz natywną metodę `Password::broker('users')->reset()`.
+- Rekord użytkownika jest blokowany przed weryfikacją tokena
+  (`lockForUpdate()`).
+- Generowanie oraz wykorzystanie tokenów są serializowane względem
+  tego samego rekordu użytkownika.
+- Weryfikacja tokena, zmiana hasła, rotacja `remember_token`,
+  unieważnienie sesji i usunięcie tokena odbywają się w jednej transakcji.
+- Nowe hasło jest hashowane przez istniejący `PasswordService` (Argon2id).
+- `CredentialInvalidationService::invalidateAll()` z powodem
+  `password_reset` zwiększa `auth_version` i unieważnia wszystkie
+  wcześniejsze nieodwołane sesje.
+- Zachowywana jest historia refresh tokenów oraz wcześniejsze powody
+  unieważnienia sesji.
+- Niepowodzenie dowolnej operacji powoduje rollback całej transakcji.
+- Jednorazowość tokena została zweryfikowana testem dwóch niezależnych
+  procesów PHP korzystających z rzeczywistych blokad PostgreSQL.
+- Brak automatycznego logowania i wydawania nowych tokenów JWT.
+- Reset hasła nie zmienia roli użytkownika ani nie wyłącza TOTP.
+- Po wdrożeniu #26 logowanie po resecie nadal musi wymagać drugiego
+  składnika, jeśli TOTP jest aktywne. Zmiana `auth_version` musi również
+  unieważniać wcześniej wydane wyzwania uwierzytelniające.
+- Nieistniejące konto oraz nieprawidłowy, wykorzystany lub wygasły token
+  zwracają identyczne `422 invalid_reset_token`.
+- Mechanizm Timebox ogranicza różnice czasowe odpowiedzi, ale nie stanowi
+  gwarancji całkowicie stałego czasu wykonania.
+
+### Poczta elektroniczna i Mailpit
+
+- Lokalna poczta jest obsługiwana przez Mailpit działający w Docker Compose.
+- SMTP jest dostępne wewnątrz sieci Docker pod adresem `mailpit:1025`.
+- Interfejs Mailpit jest dostępny lokalnie pod `http://localhost:8025`.
+- Konfiguracja transportu SMTP pochodzi ze zmiennych środowiskowych.
+- Resetowanie hasła dopuszcza transport `smtp` oraz `array` wyłącznie
+  w środowisku testowym.
+- Transport `log` nie jest dozwolony podczas resetowania hasła.
+- Nie stosujemy fallbacku zapisującego wiadomości resetujące do logów.
+- Błędy wysyłania są raportowane bez surowych komunikatów SMTP,
+  adresów e-mail i tokenów.
+- Wiadomość resetująca jest przygotowana w języku polskim.
+- W przypadku niejednoznacznego błędu dostarczenia wygenerowany token
+  pozostaje ważny do wygaśnięcia, wykorzystania lub zastąpienia.
+- Mailpit jest narzędziem deweloperskim i nie jest przeznaczony
+  do obsługi rzeczywistej poczty produkcyjnej.
+
+### Integracja frontendowa (#29)
+
+Odnośnik resetujący jest budowany na podstawie zaufanego originu
+z konfiguracji `FRONTEND_URL`, zwalidowanego przez konfigurację CORS.
+Nagłówek Host żądania nie jest źródłem adresu resetującego.
+
+Poza środowiskiem lokalnym i testowym wymagany jest HTTPS.
+
+Ścieżka frontendu:
+
+```text
+/reset-password
+```
+
+Format odnośnika:
+
+```text
+http://localhost:5173/reset-password#token=TOKEN&email=user%40example.com
+```
+
+- Token i adres e-mail są przekazywane we fragmencie URL, nie w query string.
+- Frontend odczytuje parametry za pomocą `URLSearchParams`
+  na podstawie `window.location.hash` bez początkowego znaku `#`.
+- Po odczytaniu parametrów frontend usuwa fragment z adresu przeglądarki.
+- Token resetujący pozostaje wyłącznie w pamięci aplikacji i nie może
+  trafiać do localStorage, sessionStorage, logów ani narzędzi analitycznych.
+- Dane resetowania hasła są przekazywane do API wyłącznie w treści JSON.
+- Komunikat po przyjęciu żądania resetowania nie może ujawniać,
+  czy konto istnieje ani gwarantować dostarczenia wiadomości.
+- Po poprawnym resecie frontend usuwa lokalny stan uwierzytelnienia
+  i kieruje użytkownika do logowania.
+- Należy obsłużyć błędy walidacji, `invalid_reset_token`, HTTP 429
+  z nagłówkiem `Retry-After` oraz błędy serwera.
+- Wszystkie komunikaty widoczne dla użytkownika są w języku polskim.
+
+Pełna weryfikacja adresów e-mail pozostaje poza M02. Zmiana adresu e-mail
+wymaga osobnego, bezpiecznego mechanizmu i nie jest częścią podstawowej
+edycji profilu. Przyszłe operacje zmiany adresu lub usunięcia konta muszą
+również unieważniać powiązane tokeny resetujące.
 
 ## TOTP (#26)
 
@@ -382,8 +489,8 @@ własności.
 | POST | `/api/auth/refresh` | #23 | zaimplementowany |
 | POST | `/api/auth/logout` | #23 | zaimplementowany |
 | GET | `/api/auth/me` | #23 | zaimplementowany |
-| POST | `/api/auth/forgot-password` | #25 | planowany |
-| POST | `/api/auth/reset-password` | #25 | planowany |
+| POST | `/api/auth/forgot-password` | #25 | zaimplementowany |
+| POST | `/api/auth/reset-password` | #25 | zaimplementowany |
 | POST | `/api/auth/2fa/setup` | #26 | planowany |
 | POST | `/api/auth/2fa/confirm` | #26 | planowany |
 | POST | `/api/auth/2fa/verify` | #26 | planowany |
@@ -521,18 +628,28 @@ Reprezentacja **nigdy** nie zawiera `password`, `remember_token`,
 
 #### `POST /api/auth/forgot-password` (#25)
 
-- **Auth:** brak. **Wejście:** `email`.
-- **Sukces — `200`:** `{"data": {"success": true}}` zawsze, także dla
-  nieistniejącego konta.
-- **Błędy:** `422 validation_failed` (zły format), `429`.
+- **Auth:** brak. **Wejście (JSON):** `email`.
+- **Sukces — `200`:** `{"data": {"success": true}}` po przyjęciu poprawnego
+  żądania, również dla nieistniejącego konta.
+- Odpowiedź potwierdza przyjęcie żądania, nie dostarczenie wiadomości.
+- Wysyłka wiadomości odbywa się asynchronicznie.
+- **Błędy:** `400 invalid_request`, `422 validation_failed`,
+  `429 too_many_requests`, `500 internal_error`.
 
 #### `POST /api/auth/reset-password` (#25)
 
-- **Auth:** brak. **Wejście:** `email`, `token`, `password` (15–128 znaków),
-  `password_confirmation` (musi być identyczne z `password`).
+- **Auth:** brak. **Wejście (JSON):** `email`, `token` (64 małe znaki
+  szesnastkowe), `password` (15–128 znaków), `password_confirmation`
+  (musi być identyczne z `password`).
+- Obowiązują te same wymagania dotyczące nowego hasła co przy rejestracji.
 - **Sukces — `200`:** `{"data": {"success": true}}`; sesje unieważnione,
-  `auth_version` zwiększone, brak logowania.
-- **Błędy:** `422 invalid_reset_token`, `422 validation_failed`, `429`.
+  `auth_version` zwiększone, token wykorzystany, brak logowania.
+- Nieprawidłowy format danych: `422 validation_failed`.
+- Nieistniejące konto, nieprawidłowy, wykorzystany lub wygasły token
+  o poprawnym formacie: `422 invalid_reset_token`.
+- **Pozostałe błędy:** `400 invalid_request`, `429 too_many_requests`,
+  `500 internal_error`.
+- Odpowiedzi sukcesu obu endpointów zawierają `Cache-Control: no-store`.
 
 #### `POST /api/auth/2fa/setup` (#26)
 
@@ -653,7 +770,7 @@ Reprezentacja **nigdy** nie zawiera `password`, `remember_token`,
 | 405 | `method_not_allowed` | Metoda niedozwolona | zaimplementowany [M01] |
 | 409 | `two_factor_already_enabled` | TOTP już aktywne | planowany [#26] |
 | 422 | `validation_failed` | Błąd walidacji (z `error.details`) | zaimplementowany [M01] |
-| 422 | `invalid_reset_token` | Nieprawidłowy lub zużyty token resetu | planowany [#25] |
+| 422 | `invalid_reset_token` | Nieprawidłowy, wykorzystany lub wygasły token resetu albo nieistniejące konto | zaimplementowany [#25] |
 | 429 | `too_many_requests` | Limit żądań (z `Retry-After`) | zaimplementowany [#23] |
 | 500 | `internal_error` | Nieoczekiwany błąd | zaimplementowany [M01] |
 | 502 | `upstream_error` | Błąd usługi Python | zaimplementowany [M01] |
@@ -692,8 +809,17 @@ kodu.
 - Limiter `tasks-create` (#24) jest kluczowany użytkownikiem
   (`user:<id>`), a nie adresem IP, i działa po `AuthenticateJwt`.
   Konfiguracja: `security.rate_limits.tasks_create`.
-- Limity endpointów resetowania hasła i TOTP pozostają w zakresie
-  odpowiednio #25 i #26.
+- **Stan implementacji [#25]:** limity resetowania hasła są zdefiniowane
+  w `AuthRateLimits` oraz `config/security.php`:
+  - `auth-forgot-password`: 3 / godzinę na znormalizowany adres e-mail
+    oraz 10 / godzinę na IP (`forgot_password`, `forgot_password_ip`).
+  - `auth-reset-password`: 5 / 15 minut na znormalizowany adres e-mail
+    połączony z IP (`reset_password`).
+  - Adresy e-mail są hashowane SHA-256 w kluczach rate limitingu.
+  - Limity działają niezależnie od istnienia konta.
+  - Dodatkowo Password Broker ogranicza generowanie kolejnego tokena
+    dla użytkownika do jednego na 60 sekund.
+- Limity endpointów TOTP pozostają w zakresie #26.
 - **Znane ryzyko (do uzgodnienia z frontendem, #29):** demonstracyjny polling
   `useTaskPolling.ts` odpytuje `GET /api/tasks/{id}` co ok. 1 s, a limit
   dla tego endpointu wynosi 60 / minutę na użytkownika, więc długo trwające
@@ -749,3 +875,11 @@ Zasady:
 - Konfiguracja repozytorium nie zawiera poufnych danych (`.env.example` ma
   puste lub przykładowe wartości; rzeczywiste `.env` nie są commitowane).
 - Zachowujemy zgodność z wymaganiami AI2, ISI i dotychczasową architekturą.
+- Wszystkie treści przeznaczone bezpośrednio dla użytkownika, w tym
+  interfejs aplikacji, komunikaty, powiadomienia i wiadomości e-mail,
+  są przygotowywane w języku polskim.
+- Nazwy klas, metod, zmiennych, komentarze techniczne i kody błędów REST API
+  pozostają w języku angielskim.
+- Frontend odpowiada za lokalizację komunikatów API na podstawie
+  `error.code` oraz szczegółów walidacji. Surowe komunikaty techniczne
+  backendu nie są bezpośrednio prezentowane użytkownikowi.

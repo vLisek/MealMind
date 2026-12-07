@@ -1,8 +1,10 @@
 <?php
 
+use App\Http\Controllers\Auth\ForgotPasswordController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\MeController;
 use App\Http\Controllers\Auth\RegisterController;
+use App\Http\Controllers\Auth\ResetPasswordController;
 use App\Http\Controllers\Auth\SessionController;
 use App\Http\Controllers\TaskController;
 use App\Http\Middleware\AuthenticateJwt;
@@ -63,6 +65,16 @@ Route::prefix('auth')->group(function () {
             EnsureAuthCsrf::class,
             ThrottleAuthRequests::class.':auth-logout',
         ]);
+
+    Route::post('/forgot-password', ForgotPasswordController::class)
+        ->middleware(
+            ThrottleAuthRequests::class.':auth-forgot-password'
+        );
+
+    Route::post('/reset-password', ResetPasswordController::class)
+        ->middleware(
+            ThrottleAuthRequests::class.':auth-reset-password'
+        );
 
     Route::get('/me', MeController::class)
         ->middleware([
