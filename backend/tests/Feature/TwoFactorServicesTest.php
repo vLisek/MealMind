@@ -19,6 +19,8 @@ use App\Services\Auth\TotpService;
 use App\Services\Auth\TwoFactorChallengeService;
 use App\Services\Auth\TwoFactorManagementService;
 use Closure;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Password;
@@ -301,6 +303,32 @@ class TwoFactorServicesTest extends TestCase
         $this->app->forgetInstance(TwoFactorChallengeService::class);
 
         $this->assertArrayHasKey('access_token', $this->challenges()->verify($token, $this->totpCode($secret), null));
+    }
+
+    public function test_recovery_codes_work_when_the_secret_cannot_be_decrypted(): void
+    {
+        $user = $this->createUser();
+        ['secret' => $secret, 'recovery_codes' => $codes] = $this->enableTwoFactor($user);
+
+        // Simulate a lost APP_KEY: the stored secret was encrypted with a
+        // key the application no longer knows.
+        $foreignKey = Encrypter::generateKey('aes-256-cbc');
+        DB::table('user_two_factors')->where('user_id', $user->id)->update([
+            'secret' => (new Encrypter($foreignKey, 'aes-256-cbc'))->encryptString($secret),
+        ]);
+
+        $token = $this->login($user)['challenge_token'];
+
+        try {
+            $this->challenges()->verify($token, $this->totpCode($secret), null);
+            $this->fail('A secret encrypted with an unknown key must not be readable.');
+        } catch (DecryptException) {
+        }
+
+        $this->assertArrayHasKey('access_token', $this->challenges()->verify($token, null, $codes[0]));
+
+        $this->management()->disable($user, $this->authSession($user), self::PASSWORD, null, $codes[1]);
+        $this->assertDatabaseCount('user_two_factors', 0);
     }
 
     // ----- management -------------------------------------------------------
