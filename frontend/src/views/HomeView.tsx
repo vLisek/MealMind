@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { getStatus } from '../services/apiClient';
+import { Alert, Button, Card, FormField, Input } from '../components/ui';
 import { useTaskPolling } from '../hooks/useTaskPolling';
+import { getStatus } from '../services/apiClient';
 import type { ApiClientError } from '../types/api';
 
 type ConnectionCheckState =
@@ -34,66 +35,99 @@ export function HomeView() {
   const isTaskBusy = task.state.phase === 'submitting' || task.state.phase === 'polling';
 
   return (
-    <section className="page-card">
-      <h1>MealMind</h1>
-      <p>Inteligentna książka kucharska i planer posiłków.</p>
-      <p className="status-note">
-        Środowisko startowe aplikacji frontendowej (React + TypeScript + Vite) działa poprawnie.
-      </p>
+    <div className="home-view">
+      <Card title="MealMind" headingLevel={1} padding="lg">
+        <p className="home-view__lead">Inteligentna książka kucharska i planer posiłków.</p>
+        <p className="home-view__note">
+          Środowisko startowe aplikacji frontendowej (React + TypeScript + Vite) działa poprawnie.
+        </p>
+      </Card>
 
-      <div className="connection-check">
-        <button type="button" onClick={handleCheckConnection} disabled={check.phase === 'loading'}>
-          Sprawdź połączenie z backendem
-        </button>
+      <div className="home-view__grid">
+        <Card
+          title="Połączenie z backendem"
+          description="Weryfikacja komunikacji z API Laravel przez endpoint GET /api/status."
+        >
+          <div className="home-view__actions">
+            <Button
+              variant="primary"
+              onClick={handleCheckConnection}
+              loading={check.phase === 'loading'}
+            >
+              Sprawdź połączenie z backendem
+            </Button>
+          </div>
 
-        {check.phase === 'loading' && <p role="status">Sprawdzanie połączenia…</p>}
-        {check.phase === 'success' && (
-          <p role="status">Połączenie działa (status: {check.status}).</p>
-        )}
-        {check.phase === 'error' && <p role="alert">Błąd połączenia: {check.error.message}</p>}
-      </div>
-
-      <div className="task-demo">
-        <h2>Zadanie asynchroniczne (demo)</h2>
-        <form onSubmit={handleSubmitTask}>
-          <label htmlFor="task-message">Wiadomość do echo</label>
-          <input
-            id="task-message"
-            type="text"
-            value={message}
-            onChange={(event) => setMessage(event.target.value)}
-            disabled={isTaskBusy}
-            maxLength={1000}
-          />
-          <button type="submit" disabled={isTaskBusy || message.trim().length === 0}>
-            Uruchom zadanie
-          </button>
-          {isTaskBusy && (
-            <button type="button" onClick={task.cancel}>
-              Przerwij oczekiwanie
-            </button>
+          {check.phase === 'loading' && <Alert variant="info">Sprawdzanie połączenia…</Alert>}
+          {check.phase === 'success' && (
+            <Alert variant="success">Połączenie działa (status: {check.status}).</Alert>
           )}
-        </form>
+          {check.phase === 'error' && (
+            <Alert variant="error">Błąd połączenia: {check.error.message}</Alert>
+          )}
+        </Card>
 
-        {task.state.phase === 'submitting' && <p role="status">Wysyłanie zadania…</p>}
-        {task.state.phase === 'polling' && (
-          <p role="status">Zadanie w toku (status: {task.state.task.status})…</p>
-        )}
-        {task.state.phase === 'succeeded' && (
-          <p role="status">Zadanie zakończone: {task.state.task.result?.message}</p>
-        )}
-        {task.state.phase === 'failed' && (
-          <p role="alert">
-            Zadanie nieudane ({task.state.task.error?.code}): {task.state.task.error?.message}
-          </p>
-        )}
-        {task.state.phase === 'timed_out' && (
-          <p role="alert">Przekroczono czas oczekiwania na wynik zadania.</p>
-        )}
-        {task.state.phase === 'error' && (
-          <p role="alert">Błąd zadania: {task.state.error.message}</p>
-        )}
+        <Card
+          title="Zadanie asynchroniczne (demo)"
+          description="Demonstracja kolejki Laravel i usługi Python. Endpointy zadań wymagają zalogowania — pełna integracja z uwierzytelnianiem nastąpi w kolejnym etapie."
+        >
+          <form className="home-view__form" onSubmit={handleSubmitTask}>
+            <FormField
+              label="Wiadomość do echo"
+              htmlFor="task-message"
+              hint="Maksymalnie 1000 znaków."
+            >
+              {({ id, describedBy }) => (
+                <Input
+                  id={id}
+                  type="text"
+                  value={message}
+                  onChange={(event) => setMessage(event.target.value)}
+                  disabled={isTaskBusy}
+                  maxLength={1000}
+                  aria-describedby={describedBy}
+                  placeholder="Wpisz przykładową wiadomość…"
+                />
+              )}
+            </FormField>
+
+            <div className="home-view__actions">
+              <Button
+                type="submit"
+                variant="primary"
+                loading={isTaskBusy}
+                disabled={message.trim().length === 0}
+              >
+                Uruchom zadanie
+              </Button>
+              {isTaskBusy && (
+                <Button type="button" variant="secondary" onClick={task.cancel}>
+                  Przerwij oczekiwanie
+                </Button>
+              )}
+            </div>
+          </form>
+
+          {task.state.phase === 'submitting' && <Alert variant="info">Wysyłanie zadania…</Alert>}
+          {task.state.phase === 'polling' && (
+            <Alert variant="info">Zadanie w toku (status: {task.state.task.status})…</Alert>
+          )}
+          {task.state.phase === 'succeeded' && (
+            <Alert variant="success">Zadanie zakończone: {task.state.task.result?.message}</Alert>
+          )}
+          {task.state.phase === 'failed' && (
+            <Alert variant="error">
+              Zadanie nieudane ({task.state.task.error?.code}): {task.state.task.error?.message}
+            </Alert>
+          )}
+          {task.state.phase === 'timed_out' && (
+            <Alert variant="warning">Przekroczono czas oczekiwania na wynik zadania.</Alert>
+          )}
+          {task.state.phase === 'error' && (
+            <Alert variant="error">Błąd zadania: {task.state.error.message}</Alert>
+          )}
+        </Card>
       </div>
-    </section>
+    </div>
   );
 }
