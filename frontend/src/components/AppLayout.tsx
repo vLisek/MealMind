@@ -4,6 +4,7 @@ import { PUBLIC_NAV_ITEMS, type NavigationItem } from '../layouts/navigation';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
 const APP_NAME = import.meta.env.VITE_APP_NAME || 'MealMind';
+const DESKTOP_BREAKPOINT_QUERY = '(min-width: 48rem)';
 
 export type AppLayoutVariant = 'public' | 'protected';
 export type AppLayoutContentWidth = 'default' | 'narrow';
@@ -26,16 +27,60 @@ export function AppLayout({
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const mobileNavId = useId();
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileNavRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!isMobileMenuOpen) {
       return;
     }
 
+    const getNavFocusable = (): HTMLElement[] => {
+      if (!mobileNavRef.current) {
+        return [];
+      }
+
+      return Array.from(
+        mobileNavRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+    };
+
+    const navFocusable = getNavFocusable();
+    navFocusable[0]?.focus();
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
         setIsMobileMenuOpen(false);
         menuButtonRef.current?.focus();
+        return;
+      }
+
+      if (event.key !== 'Tab') {
+        return;
+      }
+
+      const focusable: HTMLElement[] = [];
+      if (menuButtonRef.current) {
+        focusable.push(menuButtonRef.current);
+      }
+      focusable.push(...getNavFocusable());
+
+      if (focusable.length === 0) {
+        return;
+      }
+
+      const currentIndex = focusable.indexOf(document.activeElement as HTMLElement);
+
+      if (event.shiftKey) {
+        if (currentIndex <= 0) {
+          event.preventDefault();
+          focusable[focusable.length - 1]?.focus();
+        }
+      } else if (currentIndex === -1 || currentIndex === focusable.length - 1) {
+        event.preventDefault();
+        focusable[0]?.focus();
       }
     };
 
@@ -43,6 +88,39 @@ export function AppLayout({
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
+  }, [isMobileMenuOpen]);
+
+  useEffect(() => {
+    if (
+      !isMobileMenuOpen ||
+      typeof window === 'undefined' ||
+      typeof window.matchMedia !== 'function'
+    ) {
+      return;
+    }
+
+    const mediaQuery = window.matchMedia(DESKTOP_BREAKPOINT_QUERY);
+    const handleChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        setIsMobileMenuOpen(false);
+      }
+    };
+
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', handleChange);
+      return () => {
+        mediaQuery.removeEventListener('change', handleChange);
+      };
+    }
+
+    if (typeof mediaQuery.addListener === 'function') {
+      mediaQuery.addListener(handleChange);
+      return () => {
+        mediaQuery.removeListener(handleChange);
+      };
+    }
+
+    return undefined;
   }, [isMobileMenuOpen]);
 
   const closeMobileMenu = () => {
@@ -155,6 +233,7 @@ export function AppLayout({
 
         {navItems.length > 0 && (
           <nav
+            ref={mobileNavRef}
             id={mobileNavId}
             aria-label="Nawigacja mobilna"
             className="app-nav-mobile"
@@ -186,11 +265,11 @@ export function AppLayout({
         <div className="app-mobile-backdrop" aria-hidden="true" onClick={closeMobileMenu} />
       )}
 
-      <main id="main-content" tabIndex={-1} className={mainClasses}>
+      <main id="main-content" tabIndex={-1} className={mainClasses} inert={isMobileMenuOpen}>
         {children ?? <Outlet />}
       </main>
 
-      <footer className="app-footer">
+      <footer className="app-footer" inert={isMobileMenuOpen}>
         <div className="app-footer__inner">
           <p className="app-footer__text">{APP_NAME}</p>
           <p className="app-footer__text">

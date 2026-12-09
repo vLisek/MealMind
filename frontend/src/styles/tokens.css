@@ -98,6 +98,7 @@
   --color-danger-contrast: #ffffff;
   --color-danger-bg: #fef2f2;
   --color-danger-border: #eb9c9c;
+  --color-danger-border-strong: #b91c1c;
   --color-danger-text: #991b1b;
 
   --color-warning-bg: #fffbeb;
@@ -140,12 +141,13 @@
   --color-success-border: #246340;
   --color-success-text: #86efac;
 
-  --color-danger: #c81e1e;
-  --color-danger-hover: #dc2626;
+  --color-danger: #dc2626;
+  --color-danger-hover: #b91c1c;
   --color-danger-active: #991b1b;
   --color-danger-contrast: #ffffff;
   --color-danger-bg: #2d1517;
   --color-danger-border: #8a2d35;
+  --color-danger-border-strong: #f0646c;
   --color-danger-text: #fca5a5;
 
   --color-warning-bg: #2b2110;
@@ -189,12 +191,13 @@
     --color-success-border: #246340;
     --color-success-text: #86efac;
 
-    --color-danger: #c81e1e;
-    --color-danger-hover: #dc2626;
+    --color-danger: #dc2626;
+    --color-danger-hover: #b91c1c;
     --color-danger-active: #991b1b;
     --color-danger-contrast: #ffffff;
     --color-danger-bg: #2d1517;
     --color-danger-border: #8a2d35;
+    --color-danger-border-strong: #f0646c;
     --color-danger-text: #fca5a5;
 
     --color-warning-bg: #2b2110;

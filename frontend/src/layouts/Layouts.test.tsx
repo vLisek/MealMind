@@ -1,8 +1,65 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../theme/ThemeProvider';
 import { ProtectedLayout, PublicLayout } from './index';
+
+const originalMatchMedia = window.matchMedia;
+
+function mockMatchMedia() {
+  const listenersByQuery = new Map<string, Set<(event: MediaQueryListEvent) => void>>();
+
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: vi.fn((query: string) => {
+      const listeners = listenersByQuery.get(query) ?? new Set();
+      listenersByQuery.set(query, listeners);
+
+      return {
+        matches: false,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn((_type: string, listener: EventListenerOrEventListenerObject) => {
+          if (typeof listener === 'function') {
+            listeners.add(listener as (event: MediaQueryListEvent) => void);
+          }
+        }),
+        removeEventListener: vi.fn(
+          (_type: string, listener: EventListenerOrEventListenerObject) => {
+            if (typeof listener === 'function') {
+              listeners.delete(listener as (event: MediaQueryListEvent) => void);
+            }
+          },
+        ),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      } as unknown as MediaQueryList;
+    }),
+  });
+
+  return {
+    triggerChange(query: string, matches: boolean) {
+      const listeners = listenersByQuery.get(query);
+      if (!listeners) {
+        return;
+      }
+
+      const event = { matches, media: query } as MediaQueryListEvent;
+      listeners.forEach((listener) => listener(event));
+    },
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: originalMatchMedia,
+  });
+});
 
 describe('PublicLayout and ProtectedLayout', () => {
   it('renders PublicLayout with Outlet content, skip link, navigation and theme switcher', () => {
@@ -125,5 +182,69 @@ describe('PublicLayout and ProtectedLayout', () => {
     fireEvent.click(within(mobileNav).getByRole('link', { name: 'Start' }));
 
     expect(toggleButton).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('moves focus into mobile navigation, traps Tab cycling and marks background inert', () => {
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route element={<PublicLayout />}>
+              <Route index element={<h1>Start</h1>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const toggleButton = screen.getByRole('button', { name: 'Otwórz menu nawigacji' });
+    const main = screen.getByRole('main');
+
+    expect(main).not.toHaveAttribute('inert');
+
+    fireEvent.click(toggleButton);
+
+    const mobileNav = screen.getByRole('navigation', { name: 'Nawigacja mobilna' });
+    const mobileLink = within(mobileNav).getByRole('link', { name: 'Start' });
+
+    expect(mobileLink).toHaveFocus();
+    expect(main).toHaveAttribute('inert');
+
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(toggleButton).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(mobileLink).toHaveFocus();
+  });
+
+  it('resets open mobile navigation when crossing the desktop breakpoint', () => {
+    const media = mockMatchMedia();
+
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route element={<PublicLayout />}>
+              <Route index element={<h1>Start</h1>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const toggleButton = screen.getByRole('button', { name: 'Otwórz menu nawigacji' });
+    fireEvent.click(toggleButton);
+    expect(toggleButton).toHaveAttribute('aria-expanded', 'true');
+
+    act(() => {
+      media.triggerChange('(min-width: 48rem)', true);
+    });
+    expect(toggleButton).toHaveAttribute('aria-expanded', 'false');
+
+    act(() => {
+      media.triggerChange('(min-width: 48rem)', false);
+    });
+    expect(toggleButton).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('navigation', { name: 'Nawigacja mobilna' })).not.toBeInTheDocument();
   });
 });

@@ -23,7 +23,8 @@ w `frontend/src/index.css`:
 1. `tokens.css` — design tokens dla motywu jasnego, ciemnego oraz fallbacku
    `@media (prefers-color-scheme: dark)`.
 2. `base.css` — reset `box-sizing`, typografia bazowa, `focus-visible`,
-   `.sr-only`, `.skip-link` oraz reguła `prefers-reduced-motion`.
+   `.sr-only`, `.skip-link`, `.theme-switching` oraz reguła
+   `prefers-reduced-motion`.
 3. `components.css` — style współdzielonych komponentów UI (`ui-*`).
 4. `layout.css` — style Application Shell (`app-*`) oraz przełącznika motywu.
 5. `views.css` — style układu konkretnych widoków (`home-view`, `not-found-view`).
@@ -51,7 +52,7 @@ Wszystkie kolory definiowane są semantycznie w `frontend/src/styles/tokens.css`
 | Pierścień fokusu | `--color-focus-ring` | `#1e6f49` | `#6ee0a5` |
 | Tło nakładki (backdrop) | `--color-backdrop` | `rgb(16 21 18 / 0.45)` | `rgb(0 0 0 / 0.65)` |
 | Sukces (tło / ramka / tekst) | `--color-success-*` | `#ecfdf3` / `#86cfa3` / `#14532d` | `#11281b` / `#246340` / `#86efac` |
-| Błąd (akcja / tło / ramka / tekst) | `--color-danger`, `--color-danger-*` | `#b91c1c`, `#fef2f2` / `#eb9c9c` / `#991b1b` | `#c81e1e`, `#2d1517` / `#8a2d35` / `#fca5a5` |
+| Błąd (akcja / tło / ramka / ramka pola / tekst) | `--color-danger`, `--color-danger-*` | `#b91c1c`, `#fef2f2` / `#eb9c9c` / `#b91c1c` / `#991b1b` | `#dc2626`, `#2d1517` / `#8a2d35` / `#f0646c` / `#fca5a5` |
 | Ostrzeżenie (tło / ramka / tekst) | `--color-warning-*` | `#fffbeb` / `#e8c16d` / `#78350f` | `#2b2110` / `#7a551c` / `#fcd34d` |
 | Informacja (tło / ramka / tekst) | `--color-info-*` | `#eff6ff` / `#9cc1fa` / `#1e40af` | `#122036` / `#2a528f` / `#93c5fd` |
 
@@ -101,8 +102,9 @@ Wszystkie kolory definiowane są semantycznie w `frontend/src/styles/tokens.css`
 
 | Zakres | Breakpoint | Zachowanie układu |
 | --- | --- | --- |
-| Telefon (baza) | `320 px+` | Jedna kolumna, kompaktowy przełącznik motywu (ikony), rozwijana nawigacja mobilna |
-| Tablet (`md`) | `48rem` (`768 px`) | Nawigacja pozioma w nagłówku, pełne etykiety przełącznika motywu, większe marginesy |
+| Telefon kompaktowy (baza) | `320 px+` | Jedna kolumna, kompaktowy nagłówek, ikonowy przełącznik motywu, rozwijana nawigacja mobilna |
+| Telefon standardowy | `23.4375rem` (`375 px`) | Standardowe odstępy i rozmiary przycisków w nagłówku |
+| Tablet (`md`) | `48rem` (`768 px`) | Nawigacja pozioma w nagłówku, pełne etykiety przełącznika motywu, większe marginesy, automatyczne zamknięcie menu mobilnego |
 | Laptop (`lg`) | `64rem` (`1024 px`) | Wielokolumnowa siatka kart na stronie głównej |
 | Desktop (`xl`) | `80rem` (`1280 px`) | Maksymalna szerokość kontenera wyśrodkowana w oknie |
 
@@ -145,7 +147,9 @@ w `frontend/src/components/ThemeSwitcher.tsx`.
   odmontowaniu komponentu.
 - **Aplikowanie na dokumencie:** rozwiązany motyw (`light` lub `dark`) jest
   ustawiany jako `document.documentElement.dataset.theme` oraz
-  `document.documentElement.style.colorScheme`.
+  `document.documentElement.style.colorScheme`. Podczas zmiany motywu chwilowo
+  nakładana jest klasa `.theme-switching`, aby wyeliminować rozjazd animacji
+  kolorów kontrolek względem tła strony.
 - **Ograniczenie migotania (FOUC):** lekki skrypt w `frontend/index.html`
   odczytuje zapisaną preferencję i ustawia `data-theme` oraz `color-scheme`
   przed zamontowaniem Reacta.
@@ -170,38 +174,77 @@ Komponenty eksportowane zbiorczo z `frontend/src/components/ui/index.ts`:
 
 ## 9. Przykłady wykorzystania
 
-### Formularz z walidacją i przyciskiem w stanie ładowania
+### Formularz 2FA z rozróżnieniem kodu TOTP i kodu odzyskiwania
 
 ```tsx
+import { useState } from 'react';
 import { Alert, Button, Card, FormField, Input } from '../components/ui';
 
-export function ExampleAuthCard() {
+export function ExampleTwoFactorCard() {
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
+
   return (
     <Card title="Weryfikacja dwuetapowa" headingLevel={1} padding="lg">
       <Alert variant="warning" title="Kod wygasa za 5 minut">
-        Wpisz 6-cyfrowy kod z aplikacji uwierzytelniającej lub kod odzyskiwania.
+        {useRecoveryCode
+          ? 'Wpisz jednorazowy kod odzyskiwania (wielkość liter i myślniki nie mają znaczenia).'
+          : 'Wpisz 6-cyfrowy kod z aplikacji uwierzytelniającej.'}
       </Alert>
 
-      <FormField
-        label="Kod weryfikacyjny"
-        hint="Możesz użyć kodu TOTP lub jednorazowego kodu odzyskiwania."
-        error="Nieprawidłowy kod. Spróbuj ponownie."
-        required
-      >
-        {({ id, describedBy, invalid, required }) => (
-          <Input
-            id={id}
-            inputMode="numeric"
-            monospace
-            aria-describedby={describedBy}
-            invalid={invalid}
-            required={required}
-          />
-        )}
-      </FormField>
+      {useRecoveryCode ? (
+        <FormField
+          label="Kod odzyskiwania"
+          hint="Każdy kod odzyskiwania może zostać użyty tylko raz."
+          required
+        >
+          {({ id, describedBy, invalid, required }) => (
+            <Input
+              id={id}
+              type="text"
+              inputMode="text"
+              autoComplete="off"
+              spellCheck={false}
+              monospace
+              aria-describedby={describedBy}
+              invalid={invalid}
+              required={required}
+            />
+          )}
+        </FormField>
+      ) : (
+        <FormField
+          label="Kod z aplikacji (6 cyfr)"
+          hint="Jeśli właśnie aktywowałeś 2FA, poczekaj na kolejny kod (do 30 s)."
+          error="Nieprawidłowy kod. Spróbuj ponownie."
+          required
+        >
+          {({ id, describedBy, invalid, required }) => (
+            <Input
+              id={id}
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              monospace
+              aria-describedby={describedBy}
+              invalid={invalid}
+              required={required}
+            />
+          )}
+        </FormField>
+      )}
 
       <Button type="submit" variant="primary" fullWidth loading>
         Potwierdź kod
+      </Button>
+
+      <Button
+        type="button"
+        variant="ghost"
+        fullWidth
+        onClick={() => setUseRecoveryCode((value) => !value)}
+      >
+        {useRecoveryCode ? 'Użyj kodu z aplikacji' : 'Użyj kodu odzyskiwania'}
       </Button>
     </Card>
   );
@@ -248,8 +291,10 @@ const { preference, resolvedTheme, setPreference } = useTheme();
 4. Każdy formularz owijaj w `FormField` (lub używaj `Checkbox`), aby automatycznie
    powiązać etykiety, podpowiedzi i komunikaty błędów (`aria-describedby`,
    `aria-invalid`).
-5. Dla pól z kodami TOTP lub kodami odzyskiwania stosuj `<Input monospace />`,
-   a dla komunikatów wygasania challenge'u lub odczekania na kolejny kod —
+5. Dla 6-cyfrowych kodów TOTP stosuj `<Input monospace inputMode="numeric" autoComplete="one-time-code" />`,
+   natomiast dla alfanumerycznych kodów odzyskiwania
+   `<Input monospace inputMode="text" autoComplete="off" spellCheck={false} />`.
+   Dla komunikatów wygasania challenge'u lub odczekania na kolejny kod używaj
    `<Alert variant="warning">` lub `<Alert variant="info">`.
 6. Zawsze weryfikuj nowy widok w obu motywach (`light` i `dark`) oraz na
    szerokościach od `320 px` do `1440 px`.
@@ -267,7 +312,11 @@ Projektowane komponenty i layouty uwzględniają kluczowe praktyki WCAG 2.2 AA
 - Informacje o błędach i stanach zawsze przekazywane tekstem i ikoną, nigdy
   wyłącznie kolorem.
 - Rozwijana nawigacja mobilna obsługuje `aria-expanded`, `aria-controls`,
-  zamykanie klawiszem `Escape` oraz przywracanie fokusu na przycisk menu.
+  przeniesienie fokusu na pierwszy element menu po otwarciu, pętlę fokusu
+  `Tab` / `Shift+Tab` pomiędzy przyciskiem menu a panelem nawigacji, atrybut
+  `inert` dla tła strony (`<main>` i `<footer>`), zamykanie klawiszem `Escape`
+  z przywracaniem fokusu na przycisk menu oraz automatyczny reset stanu po
+  przekroczeniu breakpointu `48rem` (`768 px`).
 - Przyciski ikonowe i kontrolki posiadają dostępne nazwy (`aria-label` lub
   ukryte wizualnie etykiety `.sr-only` / `.theme-switcher__label`).
 - Obsługa `@media (prefers-reduced-motion: reduce)` ogranicza animacje

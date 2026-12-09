@@ -214,7 +214,7 @@
 
 .ui-input--invalid,
 .ui-textarea--invalid {
-  border-color: var(--color-danger);
+  border-color: var(--color-danger-border-strong);
   background-color: var(--color-danger-bg);
 }
 

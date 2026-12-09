@@ -55,8 +55,20 @@ export function applyThemeToDocument(theme: ResolvedTheme): void {
   }
 
   const root = document.documentElement;
+  const isThemeChange = root.dataset.theme !== undefined && root.dataset.theme !== theme;
+
+  if (isThemeChange) {
+    root.classList.add('theme-switching');
+  }
+
   root.dataset.theme = theme;
   root.style.colorScheme = theme;
+
+  if (isThemeChange) {
+    // Flush computed styles while transitions are disabled so controls switch in sync.
+    root.getBoundingClientRect();
+    root.classList.remove('theme-switching');
+  }
 }
 
 export function subscribeToSystemTheme(listener: (theme: ResolvedTheme) => void): () => void {
