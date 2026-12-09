@@ -109,6 +109,29 @@ zmiany kodu są automatycznie widoczne w przeglądarce.
 
 Zależności npm pozostają wewnątrz obrazu Docker.
 
+## Application Shell, Design System i system motywów
+
+Wspólny szkielet aplikacji (Application Shell) obejmuje:
+
+- `src/components/AppLayout.tsx` — nagłówek, główną nawigację desktopową
+  i rozwijaną nawigację mobilną, link pomijający nawigację, przełącznik
+  motywu oraz stopkę,
+- `src/layouts/PublicLayout.tsx` — layout dla widoków publicznych
+  (w tym wariant `contentWidth="narrow"` przygotowany pod formularze #29),
+- `src/layouts/ProtectedLayout.tsx` — strukturalny layout przygotowany pod
+  przyszłe widoki chronione (właściwe zabezpieczenie tras zostanie dodane w #29),
+- `src/components/ui/` — zestaw współdzielonych komponentów (`Button`, `Input`,
+  `Textarea`, `Checkbox`, `FormField`, `Card`, `Alert`, `Spinner`,
+  `LoadingState`, `ErrorState`, `EmptyState`),
+- `src/theme/` i `src/components/ThemeSwitcher.tsx` — obsługa motywów `light`,
+  `dark` i `system` (domyślnie `system` na podstawie `prefers-color-scheme`,
+  zapis w `localStorage` pod kluczem `mealmind.theme`, ustawianie `data-theme`
+  i `color-scheme` oraz skrypt startowy w `index.html` ograniczający migotanie).
+
+Szczegółowa dokumentacja tokenów CSS, palety kolorów, breakpointów, komponentów
+i zasad dostępności znajduje się w
+[docs/design-system.md](../docs/design-system.md).
+
 ## Testy i jakość kodu
 
 ```bash
