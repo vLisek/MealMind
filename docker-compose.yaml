@@ -76,6 +76,7 @@ services:
     environment:
       VITE_APP_NAME: ${VITE_APP_NAME}
       VITE_API_BASE_URL: ${VITE_API_BASE_URL}
+      MEALMIND_DOCS_PROXY_TARGET: http://backend:8000
       CHOKIDAR_USEPOLLING: "true"
     ports:
       - "127.0.0.1:5173:5173"

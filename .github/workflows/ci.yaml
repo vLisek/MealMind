@@ -94,6 +94,20 @@ jobs:
       - name: Check code formatting
         run: php vendor/bin/pint --test
 
+      - name: Generate OpenAPI specification
+        run: php artisan l5-swagger:generate
+
+      - name: Validate OpenAPI specification
+        run: |
+          docker run --rm -i python:3.13-slim-bookworm sh -c '
+            python -m pip install \
+              --disable-pip-version-check \
+              --root-user-action=ignore \
+              --quiet \
+              openapi-spec-validator==0.9.0 &&
+            openapi-spec-validator -
+          ' < storage/api-docs/api-docs.json
+
       - name: Show PostgreSQL logs on failure
         if: failure()
         working-directory: .

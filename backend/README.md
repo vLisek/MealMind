@@ -408,6 +408,34 @@ dwuetapowe, licznik prób, limity żądań, integrację z resetem hasła,
 rollback, brak sekretów w odpowiedziach i logach oraz współbieżność na
 PostgreSQL (dwa niezależne procesy PHP).
 
+## Dokumentacja OpenAPI i Swagger UI (#27)
+
+Backend wykorzystuje OpenAPI 3.1.0, L5-Swagger oraz swagger-php
+do generowania interaktywnej dokumentacji REST API.
+
+Definicje dokumentacji są utrzymywane w katalogu `app/OpenApi/`
+i pozostają oddzielone od logiki biznesowej aplikacji.
+
+Generowanie specyfikacji:
+
+```bash
+docker compose exec backend php artisan l5-swagger:generate
+```
+
+Swagger UI jest dostępny pod adresem:
+
+http://localhost:5173/api-docs
+
+Dokumentacja obsługuje uwierzytelnianie Bearer JWT,
+refresh cookie oraz wymagania CSRF.
+
+Dostęp do dokumentacji jest ograniczony do środowiska `local`.
+Poprawność specyfikacji jest automatycznie weryfikowana w CI.
+
+Szczegółową konfigurację, zasady bezpieczeństwa oraz instrukcję
+dokumentowania kolejnych endpointów opisano w
+[docs/openapi.md](../docs/openapi.md).
+
 ## Migracje
 
 ```bash

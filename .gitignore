@@ -6,6 +6,9 @@
 
 # PHP / Composer
 vendor/
+!/backend/resources/views/vendor/
+/backend/resources/views/vendor/*
+!/backend/resources/views/vendor/l5-swagger/
 .phpunit.cache/
 .phpunit.result.cache
 

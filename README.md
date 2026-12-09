@@ -168,6 +168,8 @@ Wszystkie polecenia należy wykonywać w głównym katalogu repozytorium.
 | React Frontend | http://localhost:5173 |
 | Laravel Backend | http://localhost:8000 |
 | Laravel Health Check | http://localhost:8000/api/health |
+| Swagger UI | http://localhost:5173/api-docs |
+| OpenAPI JSON | http://localhost:5173/api-docs/spec |
 | PostgreSQL | 127.0.0.1:5432 |
 | Python Service | http://python-service:8000 — wewnątrz Docker |
 | Laravel Queue Worker | Usługa wewnętrzna |
@@ -203,6 +205,9 @@ docker compose up -d --build
 
 # Zatrzymanie środowiska i usunięcie kontenerów
 docker compose down
+
+# Generowanie dokumentacji OpenAPI
+docker compose exec backend php artisan l5-swagger:generate
 ```
 
 ### Automatyczne odświeżanie kodu
@@ -246,6 +251,7 @@ Szczegółowe informacje znajdują się w [dokumentacji bazy danych](docs/databa
 - [Komunikacja frontend–backend](docs/service-communication.md)
 - [Model danych użytkownika i profilu](docs/core-data-model.md)
 - [Kontrakt bezpieczeństwa M02](docs/security-contract.md)
+- [Dokumentacja OpenAPI i Swagger UI](docs/openapi.md)
 
 ## Continuous Integration
 
@@ -260,7 +266,7 @@ Proces CI składa się z czterech niezależnych zadań:
 
 | Zadanie | Zakres weryfikacji |
 | --- | --- |
-| Backend | Composer, migracje, PHPUnit, Laravel Pint |
+| Backend | Composer, migracje, PHPUnit, Laravel Pint, generowanie i walidacja OpenAPI |
 | Frontend | ESLint, Prettier, Vitest, TypeScript, Vite |
 | Python Service | Zależności, pytest, Ruff |
 | Docker | Walidacja Docker Compose i budowanie obrazów |
