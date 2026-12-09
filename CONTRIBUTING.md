@@ -263,3 +263,21 @@ W języku angielskim zapisujemy:
 
 Dokumentacja projektowa oraz komunikacja wewnątrz zespołu
 prowadzone są w języku polskim.
+
+## 10. Dokumentacja REST API
+
+Każdy Pull Request wprowadzający nowy endpoint REST API
+lub zmieniający istniejący kontrakt musi uwzględniać
+aktualizację odpowiednich definicji OpenAPI.
+
+- Definicje dokumentacji utrzymujemy w `backend/app/OpenApi/`.
+- Wykorzystujemy współdzielone schematy, odpowiedzi i parametry.
+- Dokumentujemy wymagania uwierzytelniania, ograniczenia
+  walidacyjne oraz właściwe kody odpowiedzi HTTP.
+- Przykłady nie mogą zawierać rzeczywistych sekretów ani tokenów.
+- Wygenerowanej specyfikacji JSON nie commitujemy do repozytorium.
+- Przed utworzeniem Pull Requesta generujemy i walidujemy
+  aktualną specyfikację oraz sprawdzamy zmienione operacje.
+
+Szczegółowe zasady opisano w
+[dokumentacji OpenAPI i Swagger UI](docs/openapi.md).
