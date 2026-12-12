@@ -1,13 +1,56 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { HomeView } from './HomeView';
+import { AuthContext, type AuthContextValue } from '../auth';
 import * as apiClient from '../services/apiClient';
+import type { AuthUser } from '../types/api';
+import { HomeView } from './HomeView';
 
 vi.mock('../services/apiClient', () => ({
   getStatus: vi.fn(),
   createTask: vi.fn(),
   getTask: vi.fn(),
 }));
+
+const SAMPLE_USER: AuthUser = {
+  id: 1,
+  name: 'Jan Kowalski',
+  email: 'jan@example.com',
+  role: 'user',
+  two_factor_enabled: false,
+};
+
+function createMockAuth(overrides: Partial<AuthContextValue> = {}): AuthContextValue {
+  return {
+    status: 'authenticated',
+    user: SAMPLE_USER,
+    sessionExpiresAt: '2026-12-18T12:00:00Z',
+    twoFactorChallenge: null,
+    sessionNotice: null,
+    isInitializing: false,
+    isAuthenticated: true,
+    isAdmin: false,
+    login: vi.fn(),
+    verifyTwoFactor: vi.fn(),
+    cancelTwoFactorChallenge: vi.fn(),
+    logout: vi.fn(),
+    refreshUser: vi.fn(),
+    suspendSessionForPostAction: vi.fn(),
+    clearLocalSession: vi.fn(),
+    clearSessionNotice: vi.fn(),
+    ...overrides,
+  };
+}
+
+function renderHomeView(authOverrides?: Partial<AuthContextValue>) {
+  return render(
+    <MemoryRouter>
+      <AuthContext.Provider value={createMockAuth(authOverrides)}>
+        <HomeView />
+      </AuthContext.Provider>
+    </MemoryRouter>,
+  );
+}
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -17,7 +60,7 @@ describe('HomeView connection check', () => {
   it('shows a success message after a successful check', async () => {
     vi.mocked(apiClient.getStatus).mockResolvedValue({ ok: true, data: { status: 'ok' } });
 
-    render(<HomeView />);
+    renderHomeView();
 
     fireEvent.click(screen.getByRole('button', { name: 'Sprawdź połączenie z backendem' }));
 
@@ -32,7 +75,7 @@ describe('HomeView connection check', () => {
       error: { kind: 'network_error', message: 'Failed to fetch' },
     });
 
-    render(<HomeView />);
+    renderHomeView();
 
     fireEvent.click(screen.getByRole('button', { name: 'Sprawdź połączenie z backendem' }));
 
@@ -42,7 +85,7 @@ describe('HomeView connection check', () => {
   });
 
   it('keeps the existing heading and subtitle unchanged', () => {
-    render(<HomeView />);
+    renderHomeView();
 
     expect(screen.getByRole('heading', { level: 1, name: 'MealMind' })).toBeInTheDocument();
     expect(
@@ -56,6 +99,18 @@ describe('HomeView async task demo', () => {
     fireEvent.change(screen.getByLabelText('Wiadomość do echo'), { target: { value: message } });
     fireEvent.click(screen.getByRole('button', { name: 'Uruchom zadanie' }));
   }
+
+  it('prompts unauthenticated visitors to sign in before running protected tasks', () => {
+    renderHomeView({
+      status: 'unauthenticated',
+      user: null,
+      isAuthenticated: false,
+    });
+
+    expect(screen.getByText('Wymagane logowanie')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Zaloguj się' })).toHaveAttribute('href', '/login');
+    expect(screen.queryByLabelText('Wiadomość do echo')).not.toBeInTheDocument();
+  });
 
   it('shows the result once the task succeeds', async () => {
     vi.mocked(apiClient.createTask).mockResolvedValue({
@@ -77,7 +132,7 @@ describe('HomeView async task demo', () => {
       },
     });
 
-    render(<HomeView />);
+    renderHomeView();
 
     submitTask('Hello');
 
@@ -106,7 +161,7 @@ describe('HomeView async task demo', () => {
       },
     });
 
-    render(<HomeView />);
+    renderHomeView();
 
     submitTask('Hello');
 
@@ -139,7 +194,7 @@ describe('HomeView async task demo', () => {
       },
     });
 
-    render(<HomeView />);
+    renderHomeView();
 
     submitTask('Hello');
 

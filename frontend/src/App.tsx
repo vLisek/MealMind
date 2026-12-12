@@ -1,18 +1,58 @@
 import { Route, Routes } from 'react-router';
-import { AppLayout } from './components/AppLayout';
+import {
+  AuthProvider,
+  RequireAdmin,
+  RequireAuth,
+  RequireGuest,
+  RequireTwoFactorChallenge,
+} from './auth';
+import { ProtectedLayout, PublicLayout } from './layouts';
 import { ThemeProvider } from './theme/ThemeProvider';
+import { AdminView } from './views/AdminView';
+import { ForgotPasswordView } from './views/ForgotPasswordView';
 import { HomeView } from './views/HomeView';
+import { LoginView } from './views/LoginView';
 import { NotFoundView } from './views/NotFoundView';
+import { RegisterView } from './views/RegisterView';
+import { ResetPasswordView } from './views/ResetPasswordView';
+import { TwoFactorSettingsView } from './views/TwoFactorSettingsView';
+import { TwoFactorVerifyView } from './views/TwoFactorVerifyView';
 
 export function App() {
   return (
     <ThemeProvider>
-      <Routes>
-        <Route element={<AppLayout />}>
-          <Route index element={<HomeView />} />
-          <Route path="*" element={<NotFoundView />} />
-        </Route>
-      </Routes>
+      <AuthProvider>
+        <Routes>
+          <Route element={<PublicLayout />}>
+            <Route index element={<HomeView />} />
+          </Route>
+
+          <Route element={<PublicLayout contentWidth="narrow" />}>
+            <Route element={<RequireGuest />}>
+              <Route path="/login" element={<LoginView />} />
+              <Route path="/register" element={<RegisterView />} />
+              <Route path="/forgot-password" element={<ForgotPasswordView />} />
+            </Route>
+            <Route path="/reset-password" element={<ResetPasswordView />} />
+            <Route element={<RequireTwoFactorChallenge />}>
+              <Route path="/login/2fa" element={<TwoFactorVerifyView />} />
+            </Route>
+          </Route>
+
+          <Route element={<ProtectedLayout />}>
+            <Route element={<RequireAuth />}>
+              <Route path="/security/2fa" element={<TwoFactorSettingsView />} />
+              <Route element={<RequireAdmin />}>
+                <Route path="/admin" element={<AdminView />} />
+              </Route>
+            </Route>
+          </Route>
+
+          <Route element={<PublicLayout />}>
+            <Route path="*" element={<NotFoundView />} />
+          </Route>
+        </Routes>
+      </AuthProvider>
     </ThemeProvider>
   );
 }
