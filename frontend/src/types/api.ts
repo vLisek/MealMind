@@ -1,5 +1,5 @@
-// Shared shapes for the backend's JSON API contract (see backend/config/cors.php
-// and backend/bootstrap/app.php for the server-side side of this contract).
+// Shared shapes for the backend's JSON API contract (see backend/config/cors.php,
+// backend/bootstrap/app.php, and docs/security-contract.md).
 
 /** Envelope returned by the backend for every successful api/* response. */
 export interface ApiSuccessEnvelope<T> {
@@ -27,13 +27,9 @@ export interface ApiErrorEnvelope {
  *   whole request, including reading the response body, not just waiting
  *   for headers.
  * - `request_aborted`: the caller cancelled the request itself (e.g. a
- *   component unmounted, or the user navigated away mid-poll). Distinct
- *   from `request_timeout` so callers can tell "we gave up" apart from
- *   "this was cancelled on purpose" - relevant once PR B adds status
- *   polling.
+ *   component unmounted, or the user navigated away mid-poll).
  * - `invalid_response`: the server responded, but the body did not match
- *   the expected envelope shape (not JSON, missing `data`/`error`, or a
- *   `data` payload that does not match the expected shape for that call).
+ *   the expected envelope shape or expected `data` schema.
  * - `api_error`: the server responded with a well-formed error envelope.
  */
 export type ApiClientErrorKind =
@@ -42,13 +38,16 @@ export type ApiClientErrorKind =
 export interface ApiClientError {
   kind: ApiClientErrorKind;
   message: string;
-  /** HTTP status code, when one was received (only set for `api_error`, and
-   *  sometimes for `invalid_response` when a status was already known). */
+  /** HTTP status code, when one was received. */
   status?: number;
   /** Machine-readable error code from the envelope (only set for `api_error`). */
   code?: string;
   /** Field -> messages map, present only for 422 validation errors. */
   details?: Record<string, string[]>;
+  /** Parsed `Retry-After` delay in seconds, when provided by the backend (e.g. HTTP 429). */
+  retryAfterSeconds?: number;
+  /** Raw `WWW-Authenticate` response header, when provided (e.g. Bearer HTTP 401). */
+  wwwAuthenticate?: string;
 }
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: ApiClientError };
@@ -81,3 +80,111 @@ export interface TaskPayload {
   started_at: string | null;
   finished_at: string | null;
 }
+
+/** Roles supported by the backend User model. */
+export type UserRole = 'user' | 'admin';
+
+/** Safe user representation returned by auth endpoints. */
+export interface AuthUser {
+  id: number;
+  name: string;
+  email: string;
+  role: UserRole;
+  two_factor_enabled: boolean;
+}
+
+/** Generic success payload for operations without extra return data. */
+export interface ApiActionSuccessPayload {
+  success: true;
+}
+
+/** `data` payload returned by `POST /api/auth/register` and `GET /api/auth/me`. */
+export interface AuthUserPayload {
+  user: AuthUser;
+}
+
+/** Request payload for `POST /api/auth/register`. */
+export interface RegisterRequest {
+  name: string;
+  email: string;
+  password: string;
+  password_confirmation: string;
+}
+
+/** Request payload for `POST /api/auth/login`. */
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+/** `data` payload returned by `POST /api/auth/login` when 2FA is not enabled, and by `POST /api/auth/2fa/verify`. */
+export interface LoginAuthenticatedPayload {
+  two_factor_required: false;
+  access_token: string;
+  token_type: 'Bearer';
+  expires_in: number;
+  session_expires_at?: string;
+  user: AuthUser;
+}
+
+/** `data` payload returned by `POST /api/auth/login` when 2FA verification is required. */
+export interface LoginChallengePayload {
+  two_factor_required: true;
+  challenge_token: string;
+  expires_in: number;
+}
+
+/** Discriminated union for `POST /api/auth/login` response data. */
+export type LoginPayload = LoginAuthenticatedPayload | LoginChallengePayload;
+
+/** `data` payload returned by `POST /api/auth/refresh`. */
+export interface RefreshPayload {
+  access_token: string;
+  token_type: 'Bearer';
+  expires_in: number;
+  session_expires_at: string;
+}
+
+/** Request payload for `POST /api/auth/forgot-password`. */
+export interface ForgotPasswordRequest {
+  email: string;
+}
+
+/** Request payload for `POST /api/auth/reset-password`. */
+export interface ResetPasswordRequest {
+  email: string;
+  token: string;
+  password: string;
+  password_confirmation: string;
+}
+
+/** Second-factor input enforcing exactly one of `code` or `recovery_code`. */
+export type SecondFactorInput = { code: string } | { recovery_code: string };
+
+/** Request payload for `POST /api/auth/2fa/verify`. */
+export type VerifyTwoFactorRequest = { challenge_token: string } & SecondFactorInput;
+
+/** Request payload for `POST /api/auth/2fa/setup`. */
+export interface TwoFactorSetupRequest {
+  current_password: string;
+}
+
+/** `data` payload returned by `POST /api/auth/2fa/setup`. */
+export interface TwoFactorSetupPayload {
+  secret: string;
+  otpauth_uri: string;
+  expires_at: string;
+}
+
+/** Request payload for `POST /api/auth/2fa/confirm`. */
+export interface TwoFactorConfirmRequest {
+  code: string;
+}
+
+/** `data` payload returned by `POST /api/auth/2fa/confirm` and `POST /api/auth/2fa/recovery-codes`. */
+export interface RecoveryCodesPayload {
+  recovery_codes: string[];
+}
+
+/** Request payload for `DELETE /api/auth/2fa` and `POST /api/auth/2fa/recovery-codes`. */
+export type TwoFactorReauthRequest = { current_password: string } & SecondFactorInput;
