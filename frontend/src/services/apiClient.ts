@@ -59,9 +59,18 @@ export type ApiAuthRefreshResult =
 
 export interface ApiAuthAdapter {
   getAccessToken: () => string | null;
-  refreshAccessToken: (failedAccessToken: string | null) => Promise<ApiAuthRefreshResult>;
-  onSessionInvalidated?: (error: ApiClientError) => void;
+  getSessionEpoch?: () => number;
+  refreshAccessToken: (
+    failedAccessToken: string | null,
+    expectedSessionEpoch?: number,
+  ) => Promise<ApiAuthRefreshResult>;
+  onSessionInvalidated?: (error: ApiClientError, expectedSessionEpoch?: number) => void;
 }
+
+const STALE_SESSION_ABORT_ERROR: ApiClientError = {
+  kind: 'request_aborted',
+  message: 'Request was aborted because the active session changed.',
+};
 
 let activeAuthAdapter: ApiAuthAdapter | null = null;
 
@@ -379,10 +388,42 @@ async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promi
   const { auth = 'none', accessToken, retryOnAuthError = true } = options;
 
   const adapter = activeAuthAdapter;
+  const requestSessionEpoch =
+    auth === 'bearer' && adapter?.getSessionEpoch ? adapter.getSessionEpoch() : undefined;
+
+  const hasSessionChanged = (): boolean => {
+    if (auth !== 'bearer' || requestSessionEpoch === undefined) {
+      return false;
+    }
+
+    if (activeAuthAdapter !== adapter || !adapter?.getSessionEpoch) {
+      return true;
+    }
+
+    return adapter.getSessionEpoch() !== requestSessionEpoch;
+  };
+
+  const notifySessionInvalidated = (error: ApiClientError): void => {
+    if (hasSessionChanged()) {
+      return;
+    }
+
+    if (requestSessionEpoch !== undefined) {
+      adapter?.onSessionInvalidated?.(error, requestSessionEpoch);
+    } else {
+      adapter?.onSessionInvalidated?.(error);
+    }
+  };
+
   const resolvedAccessToken =
     auth === 'bearer' ? (accessToken ?? adapter?.getAccessToken() ?? null) : null;
 
   const result = await executeRequest(path, options, resolvedAccessToken);
+
+  // Checkpoint 1: discard any stale response (including HTTP 200 or 401) if session changed.
+  if (hasSessionChanged()) {
+    return { ok: false, error: STALE_SESSION_ABORT_ERROR };
+  }
 
   if (result.ok || auth !== 'bearer' || result.error.kind !== 'api_error') {
     return result;
@@ -395,7 +436,7 @@ async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promi
   const errorCode = result.error.code;
 
   if (errorCode && TERMINAL_SESSION_CODES.has(errorCode)) {
-    adapter?.onSessionInvalidated?.(result.error);
+    notifySessionInvalidated(result.error);
     return result;
   }
 
@@ -410,7 +451,15 @@ async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promi
     };
   }
 
-  const refreshResult = await adapter.refreshAccessToken(resolvedAccessToken);
+  // Checkpoint 2: verify session epoch before initiating token refresh.
+  if (hasSessionChanged()) {
+    return { ok: false, error: STALE_SESSION_ABORT_ERROR };
+  }
+
+  const refreshResult =
+    requestSessionEpoch !== undefined
+      ? await adapter.refreshAccessToken(resolvedAccessToken, requestSessionEpoch)
+      : await adapter.refreshAccessToken(resolvedAccessToken);
 
   if (options.signal?.aborted) {
     return {
@@ -419,12 +468,22 @@ async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promi
     };
   }
 
+  // Checkpoint 3: verify session epoch after token refresh finishes.
+  if (hasSessionChanged()) {
+    return { ok: false, error: STALE_SESSION_ABORT_ERROR };
+  }
+
   if (!refreshResult.ok) {
     if (refreshResult.sessionInvalidated) {
-      adapter.onSessionInvalidated?.(refreshResult.error);
+      notifySessionInvalidated(refreshResult.error);
     }
 
     return { ok: false, error: refreshResult.error };
+  }
+
+  // Checkpoint 4: verify session epoch immediately before retrying the request.
+  if (hasSessionChanged()) {
+    return { ok: false, error: STALE_SESSION_ABORT_ERROR };
   }
 
   const retryResult = await executeRequest(
@@ -432,6 +491,11 @@ async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promi
     { ...options, retryOnAuthError: false },
     refreshResult.accessToken,
   );
+
+  // Checkpoint 5: discard any stale response from the retried request (including HTTP 200).
+  if (hasSessionChanged()) {
+    return { ok: false, error: STALE_SESSION_ABORT_ERROR };
+  }
 
   if (
     !retryResult.ok &&
@@ -441,7 +505,8 @@ async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promi
     (TERMINAL_SESSION_CODES.has(retryResult.error.code) ||
       REFRESH_ELIGIBLE_AUTH_CODES.has(retryResult.error.code))
   ) {
-    adapter.onSessionInvalidated?.(retryResult.error);
+    // Checkpoint 6: verify session epoch before invalidating the active session.
+    notifySessionInvalidated(retryResult.error);
   }
 
   return retryResult;

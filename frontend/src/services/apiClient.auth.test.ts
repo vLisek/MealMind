@@ -463,3 +463,183 @@ describe('apiClient controlled bearer refresh and retry', () => {
     expect(onSessionInvalidated).not.toHaveBeenCalled();
   });
 });
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+describe('apiClient session epoch isolation', () => {
+  it('never retries a User A request with User B JWT when session changes before 401 arrives', async () => {
+    const firstResponse = createDeferred<Response>();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(firstResponse.promise);
+
+    let currentEpoch = 1;
+    let currentToken = 'user-a-jwt';
+    const refreshAccessToken = vi.fn();
+    const onSessionInvalidated = vi.fn();
+
+    configureApiAuth({
+      getAccessToken: () => currentToken,
+      getSessionEpoch: () => currentEpoch,
+      refreshAccessToken,
+      onSessionInvalidated,
+    });
+
+    const pendingRequest = createTask('sekret użytkownika A');
+
+    // Session switches to User B while User A's request is still in flight
+    currentEpoch = 2;
+    currentToken = 'user-b-jwt';
+
+    firstResponse.resolve(
+      jsonResponse({ error: { code: 'token_expired', message: 'Expired' } }, 401),
+    );
+
+    const result = await pendingRequest;
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.kind).toBe('request_aborted');
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(refreshAccessToken).not.toHaveBeenCalled();
+    expect(onSessionInvalidated).not.toHaveBeenCalled();
+  });
+
+  it('discards a delayed HTTP 200 response from a previous session so stale data never reaches the UI', async () => {
+    const delayedOk = createDeferred<Response>();
+    vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(delayedOk.promise);
+
+    let currentEpoch = 1;
+
+    configureApiAuth({
+      getAccessToken: () => (currentEpoch === 1 ? 'user-a-jwt' : 'user-b-jwt'),
+      getSessionEpoch: () => currentEpoch,
+      refreshAccessToken: vi.fn(),
+    });
+
+    const pendingProfile = getCurrentUser();
+
+    // Session changes before HTTP 200 arrives
+    currentEpoch = 2;
+    delayedOk.resolve(jsonResponse({ data: { user: SAMPLE_USER } }, 200));
+
+    const result = await pendingProfile;
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.kind).toBe('request_aborted');
+    }
+  });
+
+  it('does not invalidate the new session when a delayed 401 session_revoked arrives from the previous session', async () => {
+    const delayedRevoked = createDeferred<Response>();
+    vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(delayedRevoked.promise);
+
+    let currentEpoch = 1;
+    const onSessionInvalidated = vi.fn();
+
+    configureApiAuth({
+      getAccessToken: () => (currentEpoch === 1 ? 'user-a-jwt' : 'user-b-jwt'),
+      getSessionEpoch: () => currentEpoch,
+      refreshAccessToken: vi.fn(),
+      onSessionInvalidated,
+    });
+
+    const pending = getCurrentUser();
+
+    currentEpoch = 2;
+    delayedRevoked.resolve(
+      jsonResponse({ error: { code: 'session_revoked', message: 'Old session revoked' } }, 401),
+    );
+
+    const result = await pending;
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.kind).toBe('request_aborted');
+    }
+    expect(onSessionInvalidated).not.toHaveBeenCalled();
+  });
+
+  it('aborts retry when session changes while refresh is in progress', async () => {
+    const refreshDeferred = createDeferred<{ ok: true; accessToken: string }>();
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'token_expired', message: 'Expired' } }, 401),
+      );
+
+    let currentEpoch = 1;
+    const refreshAccessToken = vi.fn().mockReturnValue(refreshDeferred.promise);
+    const onSessionInvalidated = vi.fn();
+
+    configureApiAuth({
+      getAccessToken: () => 'user-a-jwt',
+      getSessionEpoch: () => currentEpoch,
+      refreshAccessToken,
+      onSessionInvalidated,
+    });
+
+    const pending = createTask('old session task');
+
+    await vi.waitFor(() => {
+      expect(refreshAccessToken).toHaveBeenCalledWith('user-a-jwt', 1);
+    });
+
+    // Session switches before refresh resolves
+    currentEpoch = 2;
+    refreshDeferred.resolve({ ok: true, accessToken: 'user-b-jwt' });
+
+    const result = await pending;
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.kind).toBe('request_aborted');
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onSessionInvalidated).not.toHaveBeenCalled();
+  });
+
+  it('discards the retried HTTP 200 response if session changes while the retry is in flight', async () => {
+    const retryResponse = createDeferred<Response>();
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'token_expired', message: 'Expired' } }, 401),
+      )
+      .mockReturnValueOnce(retryResponse.promise);
+
+    let currentEpoch = 1;
+    const onSessionInvalidated = vi.fn();
+
+    configureApiAuth({
+      getAccessToken: () => 'user-a-stale-jwt',
+      getSessionEpoch: () => currentEpoch,
+      refreshAccessToken: vi.fn().mockResolvedValue({ ok: true, accessToken: 'user-a-fresh-jwt' }),
+      onSessionInvalidated,
+    });
+
+    const pending = getCurrentUser();
+
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    // Session changes while the retried request is in flight
+    currentEpoch = 2;
+    retryResponse.resolve(jsonResponse({ data: { user: SAMPLE_USER } }, 200));
+
+    const result = await pending;
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.kind).toBe('request_aborted');
+    }
+    expect(onSessionInvalidated).not.toHaveBeenCalled();
+  });
+});

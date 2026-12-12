@@ -68,6 +68,14 @@ Charakterystyka klienta:
   access tokena JWT (z wyłączeniem błędów ponownego
   uwierzytelnienia, np. `invalid_credentials` czy
   `invalid_two_factor_code`),
+- izolacja chronionych żądań według generacji sesji (`sessionEpoch`):
+  klient sprawdza aktualność generacji po pierwotnej odpowiedzi,
+  przed i po odświeżeniu JWT, przed ponowieniem żądania, po
+  odpowiedzi na ponowione żądanie oraz przed wywołaniem
+  `onSessionInvalidated`. Jeżeli w międzyczasie zmieniła się sesja,
+  odpowiedź (również HTTP 200 lub opóźnione `401`/`session_revoked`)
+  zostaje odrzucona jako `request_aborted` i nigdy nie trafia do UI
+  ani nie unieważnia nowej sesji,
 - automatyczne dołączanie `Authorization: Bearer <token>`,
   `credentials: 'include'` oraz nagłówka `X-MealMind-CSRF: 1`
   dla endpointów korzystających z refresh cookie,
@@ -76,9 +84,10 @@ Charakterystyka klienta:
 - walidacja kształtu pola `data` dla konkretnego wywołania (samo
   wystąpienie klucza `data` w odpowiedzi nie jest uznawane za
   dowód poprawności jego zawartości),
-- klasyfikacja błędów na pięć rodzajów: `network_error`,
-  `request_timeout`, `request_aborted`, `invalid_response`
-  oraz `api_error`.
+- klasyfikacja błędów na sześć rodzajów: `network_error`,
+  `request_timeout`, `request_aborted`, `invalid_response`,
+  `api_error` oraz `auth_coordination_error` (błąd lub brak
+  mechanizmu koordynacji odnawiania sesji między kartami).
 
 Pełny opis kontraktu komunikacji i bezpieczeństwa znajduje się w
 [docs/service-communication.md](../docs/service-communication.md),
@@ -102,15 +111,46 @@ walidację formularzy i polską lokalizację błędów API zgodnie z
   do `localStorage`, `sessionStorage` ani parametrów URL. Refresh
   token pozostaje wyłącznie w ciasteczku HttpOnly
   (`mealmind_refresh`).
-- **Odtwarzanie sesji i koordynacja kart:** przy starcie aplikacja
-  wykonuje jednorazowy bootstrap (`POST /api/auth/refresh` →
-  `GET /api/auth/me`) odporny na podwójne montowanie w React
-  StrictMode. Odświeżanie tokena jest deduplikowane w obrębie
-  karty (single-flight) i synchronizowane pomiędzy kartami przez
-  Web Locks API (`mealmind.auth.refresh`) oraz `BroadcastChannel`
-  (`mealmind.auth`), co ogranicza ryzyko równoczesnego użycia tego
-  samego refresh tokena (`refresh_token_reused`) oraz propaguje
-  wylogowanie między kartami.
+- **Generacja sesji (`sessionEpoch` i `sessionId`):** każda zmiana
+  kontekstu sesji (logowanie, ponowne logowanie tego samego
+  użytkownika, zmiana konta, wylogowanie, unieważnienie sesji,
+  operacje bezpieczeństwa unieważniające sesję oraz przełączenie
+  sesji z innej karty) zwiększa monotoniczny licznik `sessionEpoch`
+  i nadaje nowy identyfikator `sessionId`. Zwykłe odnowienie access
+  JWT w obrębie tej samej sesji nie zmienia `sessionEpoch` ani
+  `sessionId`. Pozwala to odrzucać opóźnione odpowiedzi z poprzedniej
+  sesji, zapobiegać dziedziczeniu trwającego `refresh` (single-flight)
+  przez nową sesję oraz automatycznie resetować stan komponentów
+  zależnych od sesji.
+- **Odtwarzanie sesji i koordynacja między kartami (fail-closed):**
+  przy starcie aplikacja wykonuje jednorazowy bootstrap
+  (`POST /api/auth/refresh` → `GET /api/auth/me`) odporny na
+  podwójne montowanie w React StrictMode. Odświeżanie tokena jest
+  deduplikowane w obrębie tej samej generacji sesji (single-flight)
+  i serializowane pomiędzy kartami przez Web Locks API
+  (`mealmind.auth.refresh`), razem z operacjami modyfikującymi
+  wspólne ciasteczko refresh (`login`, `verifyTwoFactor`, `logout`).
+  Komunikaty `BroadcastChannel` (`mealmind.auth`:
+  `session_refreshed`, `session_established`, `logged_out`) przenoszą
+  `sessionId` i znacznik czasu, dzięki czemu opóźnione komunikaty
+  poprzedniej sesji nie nadpisują tokena ani nie wylogowują nowego
+  użytkownika.
+- **Zachowanie bez Web Locks API lub BroadcastChannel i ograniczenia
+  kompatybilności:** mechanizm odnawiania sesji działa w trybie
+  **fail-closed** — jeżeli przeglądarka nie udostępnia Web Locks API
+  lub uzyskanie blokady zakończy się błędem, aplikacja nie wysyła
+  niekoordynowanego żądania `POST /api/auth/refresh` (aby nie
+  doprowadzić do fałszywego wykrycia ponownego użycia refresh tokena
+  `refresh_token_reused`), zwraca typowany błąd
+  `auth_coordination_error` i prezentuje czytelny polski komunikat.
+  W takim środowisku przywracanie sesji po odświeżeniu strony oraz
+  automatyczne odnawianie wygasłego JWT są niedostępne (wymagane
+  jest ponowne logowanie lub użycie nowoczesnej przeglądarki
+  wspierającej Web Locks API w bezpiecznym kontekście). Brak lub
+  awaria `BroadcastChannel` są obsługiwane bez błędów wykonania —
+  pojedyncza karta działa poprawnie, lecz synchronizacja wylogowania
+  i nowych tokenów między kartami jest wtedy ograniczona do kolejnej
+  weryfikacji po stronie backendu.
 - **Strażnicy tras i przekierowania (`src/auth/RouteGuards.tsx`,
   `src/auth/redirect.ts`):** `RequireAuth`, `RequireAdmin`,
   `RequireGuest` i `RequireTwoFactorChallenge` wstrzymują decyzję
@@ -124,7 +164,8 @@ walidację formularzy i polską lokalizację błędów API zgodnie z
   walidacji (`noValidate`), nie przycinają haseł (nowe hasła:
   15–128 znaków, bez sztucznych wymagań znaków specjalnych),
   a komunikaty błędów są mapowane na język polski wyłącznie na
-  podstawie `error.code`, statusu HTTP, `Retry-After` i `error.details`.
+  podstawie `error.kind`, `error.code`, statusu HTTP, `Retry-After`
+  i `error.details`.
 - **Widoki uwierzytelniania:**
   - `/register` (`RegisterView`) — rejestracja bez automatycznego
     logowania,
@@ -156,9 +197,15 @@ z nagłówkiem `Authorization: Bearer`), a hook
 `src/hooks/useTaskPolling.ts` odpytuje `getTask()`
 (`GET /api/tasks/{id}`) co ok. 1 s, aż zadanie osiągnie stan
 `succeeded`/`failed`, upłynie limit 120 s lub użytkownik przerwie
-oczekiwanie przyciskiem „Przerwij oczekiwanie”. Polling zawsze
-zatrzymuje się przy odmontowaniu komponentu, rozpoczęciu nowego
-zadania lub osiągnięciu stanu końcowego (`AbortController`).
+oczekiwanie przyciskiem „Przerwij oczekiwanie”.
+
+Cykl życia komponentu formularza i pollingu jest powiązany z
+`sessionEpoch` (przez `key`), dzięki czemu wylogowanie, zmiana
+użytkownika (także w innej karcie) lub ponowne zalogowanie
+natychmiast anulują trwające żądania i timery (`AbortController`)
+oraz czyszczą wiadomość, wynik i komunikaty błędów poprzedniej
+sesji. Zwykłe odnowienie access JWT w tej samej sesji nie przerywa
+działającego zadania.
 
 ## Automatyczne odświeżanie kodu
 

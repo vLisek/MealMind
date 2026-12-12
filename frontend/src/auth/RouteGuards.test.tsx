@@ -33,6 +33,7 @@ const ADMIN_USER: AuthUser = {
 function createAuthValue(overrides: Partial<AuthContextValue> = {}): AuthContextValue {
   return {
     status: 'unauthenticated',
+    sessionEpoch: 0,
     user: null,
     sessionExpiresAt: null,
     twoFactorChallenge: null,

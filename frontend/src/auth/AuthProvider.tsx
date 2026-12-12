@@ -34,6 +34,7 @@ export function AuthProvider({ children, coordinator: providedCoordinator }: Aut
   const value = useMemo<AuthContextValue>(
     () => ({
       status: state.status,
+      sessionEpoch: state.sessionEpoch,
       user: state.user,
       sessionExpiresAt: state.sessionExpiresAt,
       twoFactorChallenge: state.twoFactorChallenge,

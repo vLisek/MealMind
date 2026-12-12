@@ -125,5 +125,21 @@ describe('API error localization', () => {
     expect(
       getApiErrorMessage(currentPasswordError, { credentialsContext: 'current_password' }),
     ).toBe('Podane aktualne hasło jest nieprawidłowe.');
+
+    const webLocksUnavailable: ApiClientError = {
+      kind: 'auth_coordination_error',
+      code: 'web_locks_unavailable',
+      message: 'Web Locks unavailable.',
+    };
+    const unavailableMessage = getApiErrorMessage(webLocksUnavailable);
+    expect(unavailableMessage).toContain('Web Locks API');
+    expect(unavailableMessage).not.toContain('ponowne użycie');
+
+    const webLocksFailed: ApiClientError = {
+      kind: 'auth_coordination_error',
+      code: 'web_locks_failed',
+      message: 'Lock failed.',
+    };
+    expect(getApiErrorMessage(webLocksFailed)).toContain('skoordynować');
   });
 });

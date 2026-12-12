@@ -47,6 +47,11 @@ export function getApiErrorMessage(
       return 'Otrzymano nieprawidłową odpowiedź serwera. Spróbuj ponownie za chwilę.';
     case 'request_aborted':
       return 'Żądanie zostało przerwane.';
+    case 'auth_coordination_error':
+      if (error.code === 'web_locks_unavailable') {
+        return 'Przeglądarka nie obsługuje Web Locks API wymaganego do bezpiecznej koordynacji odnawiania sesji między kartami. Przywracanie sesji po odświeżeniu strony i automatyczne odnawianie tokena są niedostępne — zaloguj się ponownie lub użyj wspieranej przeglądarki.';
+      }
+      return 'Nie udało się skoordynować bezpiecznego odnawiania sesji między kartami. Spróbuj ponownie lub zaloguj się jeszcze raz.';
     case 'api_error':
       break;
   }

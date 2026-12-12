@@ -17,6 +17,7 @@ import type {
 
 export interface AuthContextValue {
   status: AuthStatus;
+  sessionEpoch: number;
   user: AuthUser | null;
   sessionExpiresAt: string | null;
   twoFactorChallenge: TwoFactorChallengeState | null;

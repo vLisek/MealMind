@@ -3,7 +3,14 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTask, getCurrentUser, resetApiAuth } from '../services/apiClient';
 import type { AuthUser } from '../types/api';
-import { AUTH_BROADCAST_CHANNEL, AUTH_REFRESH_LOCK, AuthProvider, useAuth } from './index';
+import { withCrossTabRefreshLock } from './authSync';
+import {
+  AUTH_BROADCAST_CHANNEL,
+  AUTH_REFRESH_LOCK,
+  AuthProvider,
+  createAuthCoordinator,
+  useAuth,
+} from './index';
 
 const SAMPLE_USER: AuthUser = {
   id: 11,
@@ -243,7 +250,9 @@ describe('AuthProvider session management', () => {
       </StrictMode>,
     );
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
 
     refreshDeferred.resolve(
       jsonResponse({
@@ -464,10 +473,11 @@ describe('AuthProvider session management', () => {
     });
   });
 
-  it('ignores stale in-flight refresh responses after logout', async () => {
+  it('ignores stale in-flight refresh responses after logout without letting refresh overwrite logout', async () => {
     const staleRefresh = createDeferred<Response>();
 
-    vi.spyOn(globalThis, 'fetch')
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
       // Initial bootstrap fails -> guest, then login succeeds
       .mockResolvedValueOnce(
         jsonResponse({ error: { code: 'invalid_refresh_token', message: 'Guest' } }, 401),
@@ -488,7 +498,7 @@ describe('AuthProvider session management', () => {
         jsonResponse({ error: { code: 'token_expired', message: 'Expired' } }, 401),
       )
       .mockReturnValueOnce(staleRefresh.promise)
-      // Logout completes while refresh is still pending
+      // Logout runs strictly after the in-flight refresh finishes on the shared lock
       .mockResolvedValueOnce(jsonResponse({ data: { success: true } }));
 
     render(
@@ -509,16 +519,16 @@ describe('AuthProvider session management', () => {
     const pendingTaskCall = createTask('hello');
 
     await waitFor(() => {
-      expect(globalThis.fetch).toHaveBeenCalledTimes(4);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
     });
 
-    // User logs out before the refresh resolves
+    // User initiates logout while refresh is still pending on the shared cookie lock
     fireEvent.click(screen.getByRole('button', { name: 'Logout' }));
-    await waitFor(() => {
-      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
-    });
 
-    // Now the stale refresh finally resolves — it must be completely ignored
+    // Logout must wait for the in-flight refresh so the refresh response cannot overwrite the cleared cookie
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    // Now the stale refresh resolves — it must be discarded and NOT retry createTask
     await act(async () => {
       staleRefresh.resolve(
         jsonResponse({
@@ -530,11 +540,21 @@ describe('AuthProvider session management', () => {
           },
         }),
       );
-      await pendingTaskCall;
+      const taskResult = await pendingTaskCall;
+      expect(taskResult.ok).toBe(false);
+      if (!taskResult.ok) {
+        expect(taskResult.error.kind).toBe('request_aborted');
+      }
     });
 
-    expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
+    await waitFor(() => {
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
+    });
+
     expect(screen.getByTestId('user')).toHaveTextContent('none');
+    // 5 total calls: bootstrap refresh, login, task (401), stale refresh, logout — NO retry with zombie-jwt
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(String((fetchMock.mock.calls[4] as [string])[0])).toMatch(/\/auth\/logout$/);
   });
 
   it('distinguishes revoked sessions from transient backend unavailability', async () => {
@@ -629,5 +649,346 @@ describe('AuthProvider session management', () => {
 
     expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
     expect(screen.getByTestId('notice')).toHaveTextContent('Wyczyszczono.');
+  });
+});
+
+const USER_B: AuthUser = {
+  id: 22,
+  name: 'Karolina Wiśniewska',
+  email: 'karolina@example.com',
+  role: 'user',
+  two_factor_enabled: false,
+};
+
+describe('AuthCoordinator session isolation and cross-tab safety regressions', () => {
+  it('isolates re-login of the same user into a new session epoch and never inherits old refresh', async () => {
+    const coordinator = createAuthCoordinator();
+    const userTaskRequest = createDeferred<Response>();
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      // Login #1 for Jan
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: {
+            two_factor_required: false,
+            access_token: 'jan-session-1-jwt',
+            token_type: 'Bearer',
+            expires_in: 900,
+            user: SAMPLE_USER,
+          },
+        }),
+      )
+      // Protected call started in session #1 (delayed)
+      .mockReturnValueOnce(userTaskRequest.promise)
+      // Logout from session #1
+      .mockResolvedValueOnce(jsonResponse({ data: { success: true } }))
+      // Login #2 for the SAME user Jan
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: {
+            two_factor_required: false,
+            access_token: 'jan-session-2-jwt',
+            token_type: 'Bearer',
+            expires_in: 900,
+            user: SAMPLE_USER,
+          },
+        }),
+      );
+
+    render(
+      <AuthProvider coordinator={coordinator}>
+        <AuthConsumer />
+      </AuthProvider>,
+    );
+
+    // Complete login #1 directly without bootstrap
+    coordinator.clearLocalSession(null, false);
+    const firstLogin = await coordinator.login({ email: 'jan@example.com', password: 'secret' });
+    expect(firstLogin.ok).toBe(true);
+    const epoch1 = coordinator.getState().sessionEpoch;
+
+    const staleCall = createTask('zadanie z pierwszej sesji Jana');
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    await coordinator.logout();
+    const secondLogin = await coordinator.login({ email: 'jan@example.com', password: 'secret' });
+    expect(secondLogin.ok).toBe(true);
+    const epoch2 = coordinator.getState().sessionEpoch;
+
+    expect(epoch2).toBeGreaterThan(epoch1);
+
+    // Delayed 401 from session #1 must NOT reuse jan-session-2-jwt
+    userTaskRequest.resolve(
+      jsonResponse({ error: { code: 'token_expired', message: 'Expired' } }, 401),
+    );
+    const staleResult = await staleCall;
+
+    expect(staleResult.ok).toBe(false);
+    if (!staleResult.ok) {
+      expect(staleResult.error.kind).toBe('request_aborted');
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('ignores delayed session_refreshed, logged_out and session_established messages from previous sessions', async () => {
+    installFakeBroadcastChannel();
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'invalid_refresh_token', message: 'Guest' } }, 401),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: {
+            two_factor_required: false,
+            access_token: 'user-b-current-jwt',
+            token_type: 'Bearer',
+            expires_in: 900,
+            session_expires_at: '2026-12-18T12:00:00Z',
+            user: USER_B,
+          },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ data: { user: USER_B } }));
+
+    const coordinator = createAuthCoordinator();
+    render(
+      <AuthProvider coordinator={coordinator}>
+        <AuthConsumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
+    });
+
+    await act(async () => {
+      await coordinator.login({ email: 'karolina@example.com', password: 'secret' });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('user')).toHaveTextContent('karolina@example.com');
+    });
+
+    const peer = new FakeBroadcastChannel(AUTH_BROADCAST_CHANNEL);
+
+    // Delayed broadcast from an older session ("old-session-a")
+    act(() => {
+      peer.postMessage({
+        type: 'session_refreshed',
+        tabId: 'other-tab',
+        sessionId: 'old-session-a',
+        accessToken: 'stale-user-a-jwt',
+        sessionExpiresAt: '2026-12-18T10:00:00Z',
+        refreshedAt: Date.now() - 10_000,
+        emittedAt: Date.now() - 10_000,
+      });
+      peer.postMessage({
+        type: 'logged_out',
+        tabId: 'other-tab',
+        sessionId: 'old-session-a',
+        reason: 'session_invalidated',
+        emittedAt: Date.now() - 5_000,
+      });
+      peer.postMessage({
+        type: 'session_established',
+        tabId: 'other-tab',
+        sessionId: 'old-session-a',
+        accessToken: 'stale-user-a-jwt',
+        sessionExpiresAt: null,
+        user: SAMPLE_USER,
+        emittedAt: Date.now() - 20_000,
+      });
+    });
+
+    // User B remains authenticated with User B's JWT
+    expect(screen.getByTestId('status')).toHaveTextContent('authenticated');
+    expect(screen.getByTestId('user')).toHaveTextContent('karolina@example.com');
+
+    await getCurrentUser();
+    const lastCall = fetchMock.mock.calls[fetchMock.mock.calls.length - 1] as [string, RequestInit];
+    expect(lastCall[1].headers).toMatchObject({
+      Authorization: 'Bearer user-b-current-jwt',
+    });
+  });
+
+  it('fails closed when Web Locks API is unavailable without sending uncoordinated refresh', async () => {
+    Object.defineProperty(navigator, 'locks', {
+      writable: true,
+      configurable: true,
+      value: undefined,
+    });
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+    render(
+      <AuthProvider>
+        <AuthConsumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('notice')).toHaveTextContent('Web Locks API');
+    expect(screen.getByTestId('notice')).not.toHaveTextContent('ponowne użycie');
+  });
+
+  it('returns a controlled error without unhandled rejection when Web Locks acquisition fails', async () => {
+    Object.defineProperty(navigator, 'locks', {
+      writable: true,
+      configurable: true,
+      value: {
+        request: vi.fn().mockRejectedValue(new DOMException('Lock denied', 'SecurityError')),
+      },
+    });
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+    render(
+      <AuthProvider>
+        <AuthConsumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('notice')).toHaveTextContent('Nie udało się skoordynować');
+  });
+
+  it('operates safely when BroadcastChannel is unavailable or throws on construction/postMessage', async () => {
+    Object.defineProperty(globalThis, 'BroadcastChannel', {
+      writable: true,
+      configurable: true,
+      value: class BrokenBroadcastChannel {
+        constructor() {
+          throw new Error('BroadcastChannel blocked');
+        }
+      },
+    });
+
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: {
+            access_token: 'no-bc-jwt',
+            token_type: 'Bearer',
+            expires_in: 900,
+            session_expires_at: '2026-12-18T12:00:00Z',
+          },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ data: { user: SAMPLE_USER } }))
+      .mockResolvedValueOnce(jsonResponse({ data: { success: true } }));
+
+    render(
+      <AuthProvider>
+        <AuthConsumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('status')).toHaveTextContent('authenticated');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Logout' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
+    });
+  });
+
+  it('releases the cross-tab lock properly when a refresh task throws and allows subsequent refreshes', async () => {
+    await expect(
+      withCrossTabRefreshLock(AUTH_REFRESH_LOCK, async () => {
+        throw new Error('Simulated refresh crash');
+      }),
+    ).rejects.toThrow('Simulated refresh crash');
+
+    const followUp = await withCrossTabRefreshLock(AUTH_REFRESH_LOCK, async () => 'recovered');
+    expect(followUp).toEqual({ ok: true, value: 'recovered' });
+  });
+
+  it('aborts a queued refresh when session changes while waiting for the cross-tab lock', async () => {
+    installFakeBroadcastChannel();
+    const lockBlocker = createDeferred<void>();
+    const lockEntered = createDeferred<void>();
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'invalid_refresh_token', message: 'Guest' } }, 401),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: {
+            two_factor_required: false,
+            access_token: 'user-a-jwt',
+            token_type: 'Bearer',
+            expires_in: 900,
+            user: SAMPLE_USER,
+          },
+        }),
+      );
+
+    const coordinator = createAuthCoordinator();
+    render(
+      <AuthProvider coordinator={coordinator}>
+        <AuthConsumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
+    });
+
+    await act(async () => {
+      await coordinator.login({ email: 'jan@example.com', password: 'secret' });
+    });
+
+    // Hold the cross-tab refresh lock externally (simulating another tab busy refreshing)
+    const holder = withCrossTabRefreshLock(AUTH_REFRESH_LOCK, async () => {
+      lockEntered.resolve();
+      await lockBlocker.promise;
+    });
+    await lockEntered.promise;
+
+    const epochBefore = coordinator.getState().sessionEpoch;
+    const queuedRefresh = coordinator.refreshAccessToken('user-a-jwt', epochBefore);
+
+    // While waiting on the lock, another tab establishes a brand new session for User B
+    const peer = new FakeBroadcastChannel(AUTH_BROADCAST_CHANNEL);
+    act(() => {
+      peer.postMessage({
+        type: 'session_established',
+        tabId: 'other-tab',
+        sessionId: 'new-session-b',
+        accessToken: 'user-b-jwt',
+        sessionExpiresAt: '2026-12-18T12:00:00Z',
+        user: USER_B,
+        emittedAt: Date.now() + 1_000,
+      });
+    });
+
+    // Release the lock — the stale queued refresh must abort without calling /auth/refresh or returning user-b-jwt
+    lockBlocker.resolve();
+    await holder;
+
+    const refreshResult = await queuedRefresh;
+    expect(refreshResult.ok).toBe(false);
+    if (!refreshResult.ok) {
+      expect(refreshResult.error.kind).toBe('request_aborted');
+    }
+    // Only bootstrap refresh + login occurred; NO extra /auth/refresh was sent
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('user')).toHaveTextContent('karolina@example.com');
   });
 });

@@ -33,7 +33,12 @@ export interface ApiErrorEnvelope {
  * - `api_error`: the server responded with a well-formed error envelope.
  */
 export type ApiClientErrorKind =
-  'network_error' | 'request_timeout' | 'request_aborted' | 'invalid_response' | 'api_error';
+  | 'network_error'
+  | 'request_timeout'
+  | 'request_aborted'
+  | 'invalid_response'
+  | 'api_error'
+  | 'auth_coordination_error';
 
 export interface ApiClientError {
   kind: ApiClientErrorKind;
