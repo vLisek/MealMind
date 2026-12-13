@@ -2,6 +2,8 @@
 
 namespace Database\Factories;
 
+use App\Enums\DietType;
+use App\Enums\NutritionGoal;
 use App\Models\User;
 use App\Models\UserProfile;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -20,12 +22,12 @@ class UserProfileFactory extends Factory
     {
         return [
             'user_id' => User::factory(),
-            'diet_type' => fake()->randomElement(['omnivore', 'vegetarian', 'vegan']),
-            'allergies' => fake()->randomElements(['peanuts', 'gluten', 'eggs'], fake()->numberBetween(0, 2)),
-            'intolerances' => fake()->randomElements(['lactose', 'fructose'], fake()->numberBetween(0, 1)),
-            'food_preferences' => fake()->randomElements(['spicy', 'sweet', 'quick'], fake()->numberBetween(0, 2)),
-            'food_restrictions' => [],
-            'nutrition_goal' => fake()->randomElement(['maintain', 'lose_weight', 'gain_muscle']),
+            'diet_type' => fake()->randomElement(DietType::values()),
+            'allergies' => fake()->randomElements(['peanuts', 'tree_nuts', 'gluten', 'milk', 'eggs', 'soy'], fake()->numberBetween(0, 2)),
+            'intolerances' => fake()->randomElements(['lactose', 'fructose', 'gluten', 'sorbitol'], fake()->numberBetween(0, 1)),
+            'food_preferences' => fake()->randomElements(['spicy', 'sweet', 'quick', 'high_protein', 'low_sugar', 'budget_friendly'], fake()->numberBetween(0, 2)),
+            'food_restrictions' => fake()->randomElements(['pork', 'beef', 'alcohol', 'added_sugar', 'processed_food'], fake()->numberBetween(0, 2)),
+            'nutrition_goal' => fake()->randomElement(NutritionGoal::values()),
             'daily_calorie_target' => fake()->numberBetween(1500, 3000),
             'protein_target_g' => fake()->randomFloat(2, 50, 200),
             'carbohydrate_target_g' => fake()->randomFloat(2, 100, 400),

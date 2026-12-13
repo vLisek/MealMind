@@ -39,6 +39,11 @@ export const PROTECTED_NAV_ITEMS: readonly NavigationItem[] = [
     end: true,
   },
   {
+    label: 'Profil',
+    to: '/profile',
+    end: true,
+  },
+  {
     label: 'Bezpieczeństwo',
     to: '/security/2fa',
     end: true,

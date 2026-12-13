@@ -47,7 +47,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  min-width: 0;
+  flex-shrink: 0;
   color: var(--color-text);
   font-size: var(--text-base);
   font-weight: var(--font-bold);
@@ -101,6 +101,7 @@
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   text-decoration: none;
+  white-space: nowrap;
   transition:
     background-color var(--transition-fast),
     color var(--transition-fast);
@@ -330,36 +331,26 @@
 /* Responsive breakpoint: Tablet and up (768px) */
 @media (min-width: 48rem) {
   .app-header__inner {
-    padding: var(--space-3) var(--space-6);
-    gap: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    gap: var(--space-3);
   }
 
-  .app-brand {
-    font-size: var(--text-xl);
+  .app-header__start {
+    gap: var(--space-3);
   }
 
   .app-nav-desktop {
     display: block;
   }
 
+  .app-nav-desktop .app-nav__link {
+    padding: var(--space-2);
+  }
+
   .app-menu-toggle,
   .app-nav-mobile,
   .app-mobile-backdrop {
     display: none;
-  }
-
-  .theme-switcher__button {
-    padding: var(--space-1) var(--space-3);
-  }
-
-  .theme-switcher__label {
-    position: static;
-    width: auto;
-    height: auto;
-    padding: 0;
-    margin: 0;
-    overflow: visible;
-    clip-path: none;
   }
 
   .app-main {
@@ -438,7 +429,49 @@
 }
 
 @media (min-width: 64rem) {
+  .app-header__inner {
+    padding: var(--space-3) var(--space-6);
+    gap: var(--space-4);
+  }
+
+  .app-header__start {
+    gap: var(--space-4);
+  }
+
+  .app-brand {
+    font-size: var(--text-xl);
+  }
+
+  .app-nav-desktop .app-nav__link {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .theme-switcher__button {
+    padding: var(--space-1) var(--space-2);
+  }
+
+  .theme-switcher__label {
+    position: static;
+    width: auto;
+    height: auto;
+    padding: 0;
+    margin: 0;
+    overflow: visible;
+    clip-path: none;
+  }
+
   .app-auth-user {
     display: inline-flex;
+    max-width: 9rem;
+  }
+}
+
+@media (min-width: 75rem) {
+  .theme-switcher__button {
+    padding: var(--space-1) var(--space-3);
+  }
+
+  .app-auth-user {
+    max-width: 13rem;
   }
 }

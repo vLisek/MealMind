@@ -17,6 +17,7 @@ import { RegisterView } from './views/RegisterView';
 import { ResetPasswordView } from './views/ResetPasswordView';
 import { TwoFactorSettingsView } from './views/TwoFactorSettingsView';
 import { TwoFactorVerifyView } from './views/TwoFactorVerifyView';
+import { ProfileView } from './views/ProfileView';
 
 export function App() {
   return (
@@ -41,6 +42,7 @@ export function App() {
 
           <Route element={<ProtectedLayout />}>
             <Route element={<RequireAuth />}>
+              <Route path="/profile" element={<ProfileView />} />
               <Route path="/security/2fa" element={<TwoFactorSettingsView />} />
               <Route element={<RequireAdmin />}>
                 <Route path="/admin" element={<AdminView />} />

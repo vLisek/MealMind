@@ -149,7 +149,32 @@ Relacja 1:1 z użytkownikiem. Model: `App\Models\UserProfile`
   nadpisywania istniejących profili).
 - Profil **nie** jest tworzony automatycznie przez observer. W #23
   rejestracja użytkownika i utworzenie profilu odbędą się w jednej transakcji.
-- Walidacja domenowa, słowniki preferencji i endpointy profilu to zakres #30.
+- **Wykorzystanie w #30:** endpointy `GET /api/profile` i
+  `PATCH /api/profile` korzystają z istniejącej tabeli `user_profiles`
+  bez dodatkowych migracji. Warstwa walidacji (`UpdateProfileRequest`)
+  i serwis (`ProfileService`) obsługują częściową aktualizację nazwy
+  użytkownika i preferencji w jednej transakcji oraz serializację przez
+  `UserProfileResource` (bez `user_id`, z konwersją makroskładników
+  `decimal:2` na liczby JSON lub `null`).
+- **Znaczenie preferencji i format kolekcji:**
+  - `diet_type` (`App\Enums\DietType`) — ogólny model żywienia
+    (`omnivore`, `vegetarian`, `vegan`, `pescatarian`, `flexitarian`)
+    lub `NULL`.
+  - `allergies` i `intolerances` — rozdzielne kolekcje alergii oraz
+    nietolerancji pokarmowych.
+  - `food_preferences` i `food_restrictions` — rozdzielne kolekcje cech
+    preferowanych potraw oraz składników, których użytkownik chce unikać.
+  - `nutrition_goal` (`App\Enums\NutritionGoal`) — ogólny cel żywieniowy
+    (`maintain`, `lose_weight`, `gain_muscle`) lub `NULL`.
+  - `daily_calorie_target` (1–10 000 kcal/dzień) oraz
+    `protein_target_g`, `carbohydrate_target_g`, `fat_target_g`
+    (0–1000 g/dzień, maks. 2 miejsca po przecinku) — samodzielnie
+    określane cele opcjonalne (wartość `0` oznacza jawny cel, `NULL`
+    oznacza brak celu).
+  - Wszystkie cztery kolumny `JSONB` przechowują wyłącznie tablice JSON
+    znormalizowanych (przyciętych, pisanych małymi literami),
+    unikalnych ciągów znaków — maks. 50 elementów na kolekcję i maks.
+    64 znaki na element.
 
 Wartości w tabelach czasowych: kolumny nowego profilu to `TIMESTAMPTZ`
 (UTC). Historyczne kolumny `users` pozostają `TIMESTAMP` — migracje M01
@@ -496,6 +521,11 @@ UserProfile::factory()->for($user)->create(); // profil istniejącego użytkowni
 `role` i `auth_version` ustawiają stany fabryki (nie mass assignment).
 Domyślne hasło fabryki to wartość testowa; fabryki nie służą do danych
 produkcyjnych.
+
+`UserProfileFactory` (zaktualizowana w #30) generuje przykładowe dane
+zgodne z enumami `DietType` i `NutritionGoal` oraz słownikami
+sugerowanych preferencji, zachowując stan `empty()` i metodę
+`User::factory()->withProfile()`.
 
 ### `DevelopmentUserSeeder`
 

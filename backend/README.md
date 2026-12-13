@@ -41,6 +41,11 @@ Zaimplementowano drugi składnik uwierzytelniania TOTP (#26): konfigurację
 i aktywację TOTP, dwuetapowe logowanie z challenge, kody odzyskiwania,
 wyłączanie TOTP oraz ochronę przed ponownym użyciem kodów.
 
+Zaimplementowano zarządzanie profilem użytkownika i preferencjami
+żywieniowymi (#30): endpointy `GET /api/profile` i `PATCH /api/profile`,
+walidację domenową z odrzucaniem nieznanych i niedozwolonych pól,
+transakcyjną aktualizację nazwy i profilu oraz dokumentację OpenAPI.
+
 Funkcjonalności biznesowe pozostają w zakresie kolejnych zadań.
 
 ## Wymagania
@@ -191,6 +196,33 @@ docker compose exec backend php artisan test --filter='AuthorizationPolicyTest|T
 ```
 
 Zasady opisuje [kontrakt bezpieczeństwa](../docs/security-contract.md#autoryzacja-24).
+
+### Profil użytkownika i preferencje żywieniowe (#30)
+
+| Metoda | Endpoint | Uwierzytelnianie | Limit |
+| --- | --- | --- | --- |
+| GET | `/api/profile` | Bearer JWT | 60 / minutę na użytkownika (`authenticated-api`) |
+| PATCH | `/api/profile` | Bearer JWT | 60 / minutę na użytkownika (`authenticated-api`) |
+
+- Właściciel profilu jest ustalany wyłącznie z `$request->user()` — brak
+  identyfikatora w URL i brak administracyjnego dostępu do cudzych profili.
+- `UpdateProfileRequest` dekoduje surowy JSON (rozróżniając `{}` od `[]`
+  w kolekcjach), odrzuca wszystkie nieznane i niedozwolone pola (`role`,
+  `user_id`, `email`, `password`, `auth_version` itp.) z kodem `422
+  validation_failed` oraz zachowuje semantykę `PATCH` (pominięte pole bez
+  zmian, `null` czyści pola nullable, `[]` czyści kolekcje, `0` jest
+  poprawną wartością makroskładnika, `{}` to bezpieczny no-op).
+- `ProfileService` zapisuje jednoczesną zmianę `users.name` i pól
+  `user_profiles` w jednej transakcji bez zmiany `auth_version` i bez
+  unieważniania sesji; `ProfileController` zwraca `UserResource` +
+  `UserProfileResource` (bez `user_id`, makroskładniki jako liczby JSON
+  lub `null`) z nagłówkiem `Cache-Control: no-store`.
+
+Testy profilu i preferencji:
+
+```bash
+docker compose exec backend php artisan test --filter='ProfileApiTest|UserProfileTest|UserFactoryAndSeederTest'
+```
 
 ## Resetowanie hasła i poczta elektroniczna (#25)
 

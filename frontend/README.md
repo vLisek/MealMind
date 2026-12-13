@@ -202,6 +202,41 @@ walidację formularzy i polską lokalizację błędów API zgodnie z
   - `/admin` (`AdminView`) — podstawowa chroniona trasa dla roli
     administratora.
 
+## Profil użytkownika i preferencje żywieniowe (#30)
+
+Chroniona trasa `/profile` (`src/views/ProfileView.tsx`, dostępna w
+nawigacji zalogowanego użytkownika oraz administratora pod pozycją
+„Profil”) umożliwia zarządzanie podstawowymi danymi konta i
+preferencjami żywieniowymi:
+
+- **Integracja z API:** `getProfile()` oraz `updateProfile()` w
+  `src/services/apiClient.ts` korzystają z istniejącego mechanizmu
+  Bearer JWT, pojedynczego ponowienia po odnowieniu tokena i walidacji
+  kształtu odpowiedzi (`UserProfilePayload` z typami z
+  `src/types/api.ts`).
+- **Zarządzanie stanem i minimalny `PATCH`:** formularz używa własnej
+  walidacji (`noValidate`, `src/profile/profilePreferences.ts`) spójnej z
+  walidacją backendu (w tym obsługi polskiego przecinka dziesiętnego i
+  rozróżnienia pustego pola `null` od jawnego `0 g`). Podczas zapisu
+  przesyłane są wyłącznie pola zmienione względem ostatniego stanu z
+  serwera; po zapisie stan jest aktualizowany z odpowiedzi API, a zmiana
+  nazwy użytkownika odświeża nagłówek aplikacji przez `auth.refreshUser()`.
+  Przycisk „Anuluj zmiany” przywraca ostatni zapisany stan, a nieudany
+  zapis zachowuje wersję roboczą użytkownika do ponowienia.
+- **Preferencje i cele:** rodzaj diety i cel żywieniowy obsługują wybór
+  słownikowy z opcją wyczyszczenia; alergie, nietolerancje, preferencje i
+  ograniczenia żywieniowe realizuje współdzielony komponent
+  `src/components/PreferenceCollectionField.tsx` (sugerowane chipy,
+  dodawanie własnych pozycji, usuwanie pojedynczych pozycji i czyszczenie
+  całej listy).
+- **Izolacja danych pomiędzy sesjami:** zawartość widoku jest montowana z
+  `key={profile-session-${auth.sessionEpoch}}`, a żądanie pobierania
+  profilu korzysta z `AbortController` i weryfikacji epoki sesji. Zmiana
+  lub zakończenie sesji natychmiast usuwa dane poprzedniego użytkownika
+  oraz niezapisane zmiany i odrzuca opóźnione odpowiedzi; zwykłe
+  odnowienie access JWT w tej samej sesji nie resetuje formularza. Dane
+  profilu nie są zapisywane w `localStorage` ani `sessionStorage`.
+
 ## Zadanie asynchroniczne (demo)
 
 Sekcja „Zadanie asynchroniczne (demo)” na stronie głównej demonstruje
