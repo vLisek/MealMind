@@ -34,6 +34,7 @@ function createAuthValue(overrides: Partial<AuthContextValue> = {}): AuthContext
   return {
     status: 'unauthenticated',
     sessionEpoch: 0,
+    suspendedFromEpoch: null,
     user: null,
     sessionExpiresAt: null,
     twoFactorChallenge: null,

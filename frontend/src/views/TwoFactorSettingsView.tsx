@@ -29,7 +29,7 @@ function formatSecretGroups(secret: string): string {
   return secret.replace(/(.{4})/g, '$1 ').trim();
 }
 
-export function TwoFactorSettingsView() {
+function TwoFactorSettingsPanel() {
   const auth = useAuth();
   const navigate = useNavigate();
 
@@ -52,24 +52,37 @@ export function TwoFactorSettingsView() {
 
   const [recoveryState, setRecoveryState] = useState<ActiveRecoveryCodesState | null>(null);
 
-  const pendingReloginRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const sessionEpochRef = useRef(auth.sessionEpoch);
+  const pendingReloginEpochRef = useRef<number | null>(null);
   const clearLocalSessionRef = useRef(auth.clearLocalSession);
+
+  useEffect(() => {
+    sessionEpochRef.current = auth.sessionEpoch;
+  }, [auth.sessionEpoch]);
 
   useEffect(() => {
     clearLocalSessionRef.current = auth.clearLocalSession;
   }, [auth.clearLocalSession]);
 
   // If the user leaves the view after 2FA activation without clicking the acknowledge button,
-  // clear the suspended session so the app returns cleanly to an unauthenticated state.
+  // clear ONLY the suspended session epoch so a newly established session in another tab
+  // is never accidentally logged out during cleanup.
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
-      if (pendingReloginRef.current) {
-        pendingReloginRef.current = false;
-        clearLocalSessionRef.current({
-          kind: 'info',
-          message:
-            'Uwierzytelnianie dwuskładnikowe zostało włączone. Zaloguj się ponownie, używając aplikacji uwierzytelniającej.',
-        });
+      isMountedRef.current = false;
+      if (pendingReloginEpochRef.current !== null) {
+        const expectedSuspendedEpoch = pendingReloginEpochRef.current;
+        pendingReloginEpochRef.current = null;
+        clearLocalSessionRef.current(
+          {
+            kind: 'info',
+            message:
+              'Uwierzytelnianie dwuskładnikowe zostało włączone. Zaloguj się ponownie, używając aplikacji uwierzytelniającej.',
+          },
+          expectedSuspendedEpoch,
+        );
       }
     };
   }, []);
@@ -111,6 +124,8 @@ export function TwoFactorSettingsView() {
       return;
     }
 
+    const startEpoch = sessionEpochRef.current;
+
     setSetupPasswordError(undefined);
     setSetupFormError(null);
     setSecretCopyFeedback(null);
@@ -119,7 +134,15 @@ export function TwoFactorSettingsView() {
     try {
       const result = await setupTwoFactor({ current_password: setupPassword });
 
+      if (!isMountedRef.current || sessionEpochRef.current !== startEpoch) {
+        return;
+      }
+
       if (!result.ok) {
+        if (result.error.kind === 'request_aborted') {
+          return;
+        }
+
         if (
           result.error.kind === 'api_error' &&
           result.error.code === 'two_factor_already_enabled'
@@ -145,7 +168,9 @@ export function TwoFactorSettingsView() {
       setNow(Date.now());
       setSetupData(result.data);
     } finally {
-      setIsStartingSetup(false);
+      if (isMountedRef.current && sessionEpochRef.current === startEpoch) {
+        setIsStartingSetup(false);
+      }
     }
   }
 
@@ -153,6 +178,8 @@ export function TwoFactorSettingsView() {
     if (!setupData) {
       return;
     }
+
+    const startEpoch = sessionEpochRef.current;
 
     if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
       setSecretCopyFeedback({
@@ -164,11 +191,17 @@ export function TwoFactorSettingsView() {
 
     try {
       await navigator.clipboard.writeText(setupData.secret);
+      if (!isMountedRef.current || sessionEpochRef.current !== startEpoch) {
+        return;
+      }
       setSecretCopyFeedback({
         kind: 'success',
         text: 'Sekret TOTP został skopiowany do schowka.',
       });
     } catch {
+      if (!isMountedRef.current || sessionEpochRef.current !== startEpoch) {
+        return;
+      }
       setSecretCopyFeedback({
         kind: 'error',
         text: 'Nie udało się skopiować sekretu do schowka. Skopiuj go ręcznie.',
@@ -190,6 +223,8 @@ export function TwoFactorSettingsView() {
       return;
     }
 
+    const startEpoch = sessionEpochRef.current;
+
     setConfirmCodeError(undefined);
     setConfirmFormError(null);
     setIsConfirming(true);
@@ -197,7 +232,15 @@ export function TwoFactorSettingsView() {
     try {
       const result = await confirmTwoFactor({ code: confirmCode });
 
+      if (!isMountedRef.current || sessionEpochRef.current !== startEpoch) {
+        return;
+      }
+
       if (!result.ok) {
+        if (result.error.kind === 'request_aborted') {
+          return;
+        }
+
         if (result.error.kind === 'api_error' && result.error.code === 'two_factor_setup_expired') {
           setSetupData(null);
           setConfirmCode('');
@@ -224,10 +267,14 @@ export function TwoFactorSettingsView() {
       }
 
       // Backend has enabled 2FA and revoked all sessions (including the current one).
-      // Suspend session refresh without unmounting this protected view so the user can
-      // safely copy all 10 one-time recovery codes before re-authenticating.
-      pendingReloginRef.current = true;
-      auth.suspendSessionForPostAction();
+      // Suspend session refresh while preserving this panel key via `suspendedFromEpoch`
+      // so the user can safely copy all 10 one-time recovery codes before re-authenticating.
+      const suspendedEpoch = auth.suspendSessionForPostAction(startEpoch);
+      if (suspendedEpoch === null) {
+        return;
+      }
+
+      pendingReloginEpochRef.current = suspendedEpoch;
       setSetupData(null);
       setConfirmCode('');
       setRecoveryState({
@@ -235,7 +282,9 @@ export function TwoFactorSettingsView() {
         requireRelogin: true,
       });
     } finally {
-      setIsConfirming(false);
+      if (isMountedRef.current) {
+        setIsConfirming(false);
+      }
     }
   }
 
@@ -245,31 +294,42 @@ export function TwoFactorSettingsView() {
     }
 
     const shouldRelogin = recoveryState.requireRelogin;
+    const expectedEpoch = pendingReloginEpochRef.current ?? sessionEpochRef.current;
     const targetEmail = auth.user?.email ?? '';
 
     setRecoveryState(null);
 
     if (shouldRelogin) {
-      pendingReloginRef.current = false;
-      auth.clearLocalSession({
-        kind: 'success',
-        email: targetEmail,
-        message:
-          'Uwierzytelnianie dwuskładnikowe (TOTP) zostało włączone. Zaloguj się ponownie, używając aplikacji uwierzytelniającej (poczekaj na kolejny 30-sekundowy kod).',
-      });
+      pendingReloginEpochRef.current = null;
+      auth.clearLocalSession(
+        {
+          kind: 'success',
+          email: targetEmail,
+          message:
+            'Uwierzytelnianie dwuskładnikowe (TOTP) zostało włączone. Zaloguj się ponownie, używając aplikacji uwierzytelniającej (poczekaj na kolejny 30-sekundowy kod).',
+        },
+        expectedEpoch,
+      );
       navigate('/login', { replace: true });
     }
   }
 
-  function handleDisableSuccess() {
+  function handleDisableSuccess(_data: unknown, completedEpoch: number) {
+    if (!isMountedRef.current || sessionEpochRef.current !== completedEpoch) {
+      return;
+    }
+
     const targetEmail = auth.user?.email ?? '';
     setRecoveryState(null);
-    auth.clearLocalSession({
-      kind: 'success',
-      email: targetEmail,
-      message:
-        'Uwierzytelnianie dwuskładnikowe zostało wyłączone, a wszystkie aktywne sesje unieważniono. Zaloguj się ponownie.',
-    });
+    auth.clearLocalSession(
+      {
+        kind: 'success',
+        email: targetEmail,
+        message:
+          'Uwierzytelnianie dwuskładnikowe zostało wyłączone, a wszystkie aktywne sesje unieważniono. Zaloguj się ponownie.',
+      },
+      completedEpoch,
+    );
     navigate('/login', { replace: true });
   }
 
@@ -323,9 +383,11 @@ export function TwoFactorSettingsView() {
               submitLabel="Wygeneruj nowe kody"
               submitVariant="primary"
               onSubmitRequest={(payload) => regenerateRecoveryCodes(payload)}
-              onSuccess={(data) =>
-                setRecoveryState({ codes: data.recovery_codes, requireRelogin: false })
-              }
+              onSuccess={(data, completedEpoch) => {
+                if (isMountedRef.current && sessionEpochRef.current === completedEpoch) {
+                  setRecoveryState({ codes: data.recovery_codes, requireRelogin: false });
+                }
+              }}
               onTwoFactorNotEnabled={() => void auth.refreshUser()}
             />
           </Card>
@@ -514,4 +576,11 @@ export function TwoFactorSettingsView() {
       )}
     </div>
   );
+}
+
+export function TwoFactorSettingsView() {
+  const auth = useAuth();
+  const panelSessionKey = auth.suspendedFromEpoch ?? auth.sessionEpoch;
+
+  return <TwoFactorSettingsPanel key={`totp-session-${panelSessionKey}`} />;
 }

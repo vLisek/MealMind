@@ -18,6 +18,7 @@ import type {
 export interface AuthContextValue {
   status: AuthStatus;
   sessionEpoch: number;
+  suspendedFromEpoch: number | null;
   user: AuthUser | null;
   sessionExpiresAt: string | null;
   twoFactorChallenge: TwoFactorChallengeState | null;
@@ -30,8 +31,8 @@ export interface AuthContextValue {
   cancelTwoFactorChallenge: () => void;
   logout: () => Promise<LogoutOutcome>;
   refreshUser: () => Promise<ApiResult<AuthUserPayload>>;
-  suspendSessionForPostAction: () => void;
-  clearLocalSession: (notice?: SessionNotice | null) => void;
+  suspendSessionForPostAction: (expectedSessionEpoch?: number) => number | null;
+  clearLocalSession: (notice?: SessionNotice | null, expectedSessionEpoch?: number) => void;
   clearSessionNotice: () => void;
 }
 

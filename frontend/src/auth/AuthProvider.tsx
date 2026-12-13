@@ -35,6 +35,7 @@ export function AuthProvider({ children, coordinator: providedCoordinator }: Aut
     () => ({
       status: state.status,
       sessionEpoch: state.sessionEpoch,
+      suspendedFromEpoch: state.suspendedFromEpoch,
       user: state.user,
       sessionExpiresAt: state.sessionExpiresAt,
       twoFactorChallenge: state.twoFactorChallenge,
@@ -47,8 +48,10 @@ export function AuthProvider({ children, coordinator: providedCoordinator }: Aut
       cancelTwoFactorChallenge: () => coordinator.cancelTwoFactorChallenge(),
       logout: () => coordinator.logout(),
       refreshUser: () => coordinator.refreshUser(),
-      suspendSessionForPostAction: () => coordinator.suspendSessionForPostAction(),
-      clearLocalSession: (notice) => coordinator.clearLocalSession(notice),
+      suspendSessionForPostAction: (expectedSessionEpoch) =>
+        coordinator.suspendSessionForPostAction(expectedSessionEpoch),
+      clearLocalSession: (notice, expectedSessionEpoch) =>
+        coordinator.clearLocalSession(notice, true, expectedSessionEpoch),
       clearSessionNotice: () => coordinator.clearSessionNotice(),
     }),
     [coordinator, state],

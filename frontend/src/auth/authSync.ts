@@ -121,6 +121,47 @@ export function createSessionId(): string {
   return `session-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/**
+ * Extracts the backend `sid` (session ID) claim from an access JWT payload
+ * strictly for cross-tab session correlation — never for authorization decisions.
+ */
+export function extractJwtSessionId(accessToken: string): string | null {
+  const parts = accessToken.split('.');
+  if (parts.length !== 3 || parts[1].length === 0) {
+    return null;
+  }
+
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+
+    if (typeof atob !== 'function') {
+      return null;
+    }
+
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    const jsonText = typeof TextDecoder === 'function' ? new TextDecoder().decode(bytes) : binary;
+    const payload: unknown = JSON.parse(jsonText);
+
+    if (!isPlainObject(payload)) {
+      return null;
+    }
+
+    if (typeof payload.sid === 'string' && payload.sid.trim().length > 0) {
+      return payload.sid.trim();
+    }
+
+    if (typeof payload.sid === 'number' && Number.isFinite(payload.sid)) {
+      return String(payload.sid);
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function isWebLocksSupported(): boolean {
   return (
     typeof navigator !== 'undefined' &&

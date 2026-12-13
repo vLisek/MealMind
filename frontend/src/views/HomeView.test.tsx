@@ -55,6 +55,7 @@ function createMockAuth(overrides: Partial<AuthContextValue> = {}): AuthContextV
   return {
     status: 'authenticated',
     sessionEpoch: 1,
+    suspendedFromEpoch: null,
     user: SAMPLE_USER,
     sessionExpiresAt: '2026-12-18T12:00:00Z',
     twoFactorChallenge: null,

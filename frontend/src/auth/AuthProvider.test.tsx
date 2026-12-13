@@ -992,3 +992,375 @@ describe('AuthCoordinator session isolation and cross-tab safety regressions', (
     expect(screen.getByTestId('user')).toHaveTextContent('karolina@example.com');
   });
 });
+
+function makeJwtWithSid(sid: string, sub = 11): string {
+  const encodeBase64Url = (obj: Record<string, unknown>) =>
+    btoa(JSON.stringify(obj)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+  return `${encodeBase64Url({ alg: 'HS256', typ: 'JWT' })}.${encodeBase64Url({ sub, sid })}.sig`;
+}
+
+class AsyncControllableBroadcastChannel {
+  static instances = new Map<string, Set<AsyncControllableBroadcastChannel>>();
+  static pendingDeliveries: Array<() => void> = [];
+
+  readonly name: string;
+  private readonly listeners = new Set<(event: MessageEvent) => void>();
+
+  constructor(name: string) {
+    this.name = name;
+    const group = AsyncControllableBroadcastChannel.instances.get(name) ?? new Set();
+    group.add(this);
+    AsyncControllableBroadcastChannel.instances.set(name, group);
+  }
+
+  addEventListener(_type: string, listener: (event: MessageEvent) => void) {
+    this.listeners.add(listener);
+  }
+
+  removeEventListener(_type: string, listener: (event: MessageEvent) => void) {
+    this.listeners.delete(listener);
+  }
+
+  postMessage(data: unknown) {
+    const group = AsyncControllableBroadcastChannel.instances.get(this.name);
+    if (!group) {
+      return;
+    }
+
+    const targets = Array.from(group).filter((peer) => peer !== this);
+    AsyncControllableBroadcastChannel.pendingDeliveries.push(() => {
+      targets.forEach((peer) => {
+        const event = new MessageEvent('message', { data });
+        peer.listeners.forEach((listener) => listener(event));
+      });
+    });
+  }
+
+  static flushAll() {
+    while (AsyncControllableBroadcastChannel.pendingDeliveries.length > 0) {
+      const next = AsyncControllableBroadcastChannel.pendingDeliveries.shift();
+      next?.();
+    }
+  }
+
+  close() {
+    AsyncControllableBroadcastChannel.instances.get(this.name)?.delete(this);
+    this.listeners.clear();
+  }
+}
+
+function installAsyncBroadcastChannel() {
+  AsyncControllableBroadcastChannel.instances.clear();
+  AsyncControllableBroadcastChannel.pendingDeliveries = [];
+  Object.defineProperty(globalThis, 'BroadcastChannel', {
+    writable: true,
+    configurable: true,
+    value: AsyncControllableBroadcastChannel,
+  });
+}
+
+describe('AuthCoordinator cross-tab sid correlation and logout concurrency regressions', () => {
+  it('correlates a later-opened tab to the same backend session via JWT sid and propagates logout from the later tab', async () => {
+    installAsyncBroadcastChannel();
+
+    const jwtLoginTabA = makeJwtWithSid('backend-sess-1', SAMPLE_USER.id);
+    const jwtBootstrapTabB = makeJwtWithSid('backend-sess-1', SAMPLE_USER.id);
+
+    vi.spyOn(globalThis, 'fetch')
+      // Tab A bootstrap -> guest, then login with sid='backend-sess-1'
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'invalid_refresh_token', message: 'Guest' } }, 401),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: {
+            two_factor_required: false,
+            access_token: jwtLoginTabA,
+            token_type: 'Bearer',
+            expires_in: 900,
+            session_expires_at: '2026-12-18T12:00:00Z',
+            user: SAMPLE_USER,
+          },
+        }),
+      )
+      // Tab B opens AFTER Tab A logged in -> bootstrap refresh returns a new JWT with the SAME sid
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: {
+            access_token: jwtBootstrapTabB,
+            token_type: 'Bearer',
+            expires_in: 900,
+            session_expires_at: '2026-12-18T12:05:00Z',
+          },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ data: { user: SAMPLE_USER } }))
+      // Tab B logs out
+      .mockResolvedValueOnce(jsonResponse({ data: { success: true } }));
+
+    const coordinatorA = createAuthCoordinator();
+    const coordinatorB = createAuthCoordinator();
+
+    const tabAView = render(
+      <AuthProvider coordinator={coordinatorA}>
+        <div data-testid="late-tab-a">
+          <AuthConsumer />
+        </div>
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(tabAView.getByTestId('status')).toHaveTextContent('unauthenticated');
+    });
+
+    await act(async () => {
+      await coordinatorA.login({ email: 'jan@example.com', password: 'secret' });
+      AsyncControllableBroadcastChannel.flushAll();
+    });
+
+    expect(tabAView.getByTestId('status')).toHaveTextContent('authenticated');
+
+    // Open Tab B strictly AFTER Tab A already logged in
+    const tabBView = render(
+      <AuthProvider coordinator={coordinatorB}>
+        <div data-testid="late-tab-b">
+          <AuthConsumer />
+        </div>
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(tabBView.getAllByTestId('status')[1]).toHaveTextContent('authenticated');
+    });
+
+    // Deliver Tab B's session_refreshed broadcast — Tab A must adopt the rotated JWT for the same sid
+    act(() => {
+      AsyncControllableBroadcastChannel.flushAll();
+    });
+    expect(coordinatorA.createApiAdapter().getAccessToken()).toBe(jwtBootstrapTabB);
+
+    // Logout from the later-opened Tab B must propagate and log out Tab A as well
+    await act(async () => {
+      await coordinatorB.logout();
+      AsyncControllableBroadcastChannel.flushAll();
+    });
+
+    expect(coordinatorB.getState().status).toBe('unauthenticated');
+    expect(coordinatorA.getState().status).toBe('unauthenticated');
+    expect(tabAView.getAllByTestId('status')[0]).toHaveTextContent('unauthenticated');
+  });
+
+  it('rejects a refresh response whose JWT sid belongs to a different session without retrying the old request', async () => {
+    const jwtUserA = makeJwtWithSid('backend-sess-user-a', SAMPLE_USER.id);
+    const jwtUserB = makeJwtWithSid('backend-sess-user-b', USER_B.id);
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'invalid_refresh_token', message: 'Guest' } }, 401),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: {
+            two_factor_required: false,
+            access_token: jwtUserA,
+            token_type: 'Bearer',
+            expires_in: 900,
+            user: SAMPLE_USER,
+          },
+        }),
+      )
+      // User A's protected call gets 401 token_expired
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'token_expired', message: 'Expired' } }, 401),
+      )
+      // Refresh returns a JWT belonging to User B's session (different sid)
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: {
+            access_token: jwtUserB,
+            token_type: 'Bearer',
+            expires_in: 900,
+            session_expires_at: '2026-12-18T12:30:00Z',
+          },
+        }),
+      );
+
+    const coordinator = createAuthCoordinator();
+    render(
+      <AuthProvider coordinator={coordinator}>
+        <AuthConsumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
+    });
+
+    await act(async () => {
+      await coordinator.login({ email: 'jan@example.com', password: 'secret' });
+    });
+
+    const epochBefore = coordinator.getState().sessionEpoch;
+    const taskResult = await createTask('zadanie użytkownika A');
+
+    expect(taskResult.ok).toBe(false);
+    if (!taskResult.ok) {
+      expect(taskResult.error.kind).toBe('request_aborted');
+    }
+
+    // Must NOT retry /tasks with User B's JWT and must NOT leave User A authenticated with User B's JWT
+    const taskCalls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/tasks'));
+    expect(taskCalls).toHaveLength(1);
+    expect(coordinator.createApiAdapter().getAccessToken()).toBeNull();
+    expect(coordinator.getState().sessionEpoch).toBeGreaterThan(epochBefore);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
+    });
+  });
+
+  it('aborts a queued logout without revoking a new session established while waiting on the lock', async () => {
+    installAsyncBroadcastChannel();
+
+    const lockEntered = createDeferred<void>();
+    const lockRelease = createDeferred<void>();
+
+    const jwtUserA = makeJwtWithSid('backend-sess-a', SAMPLE_USER.id);
+    const jwtUserB = makeJwtWithSid('backend-sess-b', USER_B.id);
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'invalid_refresh_token', message: 'Guest' } }, 401),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: {
+            two_factor_required: false,
+            access_token: jwtUserA,
+            token_type: 'Bearer',
+            expires_in: 900,
+            user: SAMPLE_USER,
+          },
+        }),
+      );
+
+    const coordinator = createAuthCoordinator();
+    render(
+      <AuthProvider coordinator={coordinator}>
+        <AuthConsumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
+    });
+
+    await act(async () => {
+      await coordinator.login({ email: 'jan@example.com', password: 'secret' });
+      AsyncControllableBroadcastChannel.flushAll();
+    });
+
+    // Simulate another tab holding AUTH_REFRESH_LOCK while logging in User B
+    const otherTabLock = withCrossTabRefreshLock(AUTH_REFRESH_LOCK, async () => {
+      lockEntered.resolve();
+      await lockRelease.promise;
+    });
+    await lockEntered.promise;
+
+    // Tab A initiates logout while the lock is held
+    const pendingLogout = coordinator.logout();
+
+    // Another tab broadcasts User B's new session asynchronously before releasing the lock
+    const peer = new AsyncControllableBroadcastChannel(AUTH_BROADCAST_CHANNEL);
+    peer.postMessage({
+      type: 'session_established',
+      tabId: 'tab-b',
+      sessionId: 'backend-sess-b',
+      accessToken: jwtUserB,
+      sessionExpiresAt: '2026-12-18T12:00:00Z',
+      user: USER_B,
+      emittedAt: Date.now() + 1_000,
+    });
+
+    // Deliver the async BroadcastChannel message and release the lock
+    await act(async () => {
+      AsyncControllableBroadcastChannel.flushAll();
+      lockRelease.resolve();
+      await otherTabLock;
+      const logoutOutcome = await pendingLogout;
+      expect(logoutOutcome.ok).toBe(false);
+      expect(logoutOutcome.error?.kind).toBe('request_aborted');
+    });
+
+    // POST /api/auth/logout must NOT have been sent and User B remains authenticated
+    const logoutCalls = fetchMock.mock.calls.filter(([url]) =>
+      String(url).endsWith('/auth/logout'),
+    );
+    expect(logoutCalls).toHaveLength(0);
+    expect(screen.getByTestId('status')).toHaveTextContent('authenticated');
+    expect(screen.getByTestId('user')).toHaveTextContent('karolina@example.com');
+  });
+
+  it('fails closed on Web Locks acquisition error during logout without sending an uncoordinated logout request', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'invalid_refresh_token', message: 'Guest' } }, 401),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: {
+            two_factor_required: false,
+            access_token: makeJwtWithSid('backend-sess-lock-fail', SAMPLE_USER.id),
+            token_type: 'Bearer',
+            expires_in: 900,
+            user: SAMPLE_USER,
+          },
+        }),
+      );
+
+    const coordinator = createAuthCoordinator();
+    render(
+      <AuthProvider coordinator={coordinator}>
+        <AuthConsumer />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
+    });
+
+    await act(async () => {
+      await coordinator.login({ email: 'jan@example.com', password: 'secret' });
+    });
+
+    // Break Web Locks acquisition right before logout
+    Object.defineProperty(navigator, 'locks', {
+      writable: true,
+      configurable: true,
+      value: {
+        request: vi.fn().mockRejectedValue(new DOMException('Lock denied', 'SecurityError')),
+      },
+    });
+
+    let outcome!: Awaited<ReturnType<typeof coordinator.logout>>;
+    await act(async () => {
+      outcome = await coordinator.logout();
+    });
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error?.kind).toBe('auth_coordination_error');
+
+    const logoutCalls = fetchMock.mock.calls.filter(([url]) =>
+      String(url).endsWith('/auth/logout'),
+    );
+    expect(logoutCalls).toHaveLength(0);
+    expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
+    expect(screen.getByTestId('notice')).toHaveTextContent(
+      'Wylogowano lokalnie, ale nie udało się potwierdzić zakończenia sesji na serwerze.',
+    );
+  });
+});

@@ -22,6 +22,7 @@ import {
   createAuthChannel,
   createSessionId,
   createTabId,
+  extractJwtSessionId,
   withCrossTabRefreshLock,
   withOptionalCrossTabLock,
   type AuthBroadcastMessage,
@@ -46,6 +47,7 @@ export interface SessionNotice {
 export interface AuthState {
   status: AuthStatus;
   sessionEpoch: number;
+  suspendedFromEpoch: number | null;
   user: AuthUser | null;
   sessionExpiresAt: string | null;
   twoFactorChallenge: TwoFactorChallengeState | null;
@@ -80,6 +82,11 @@ const SESSION_INVALIDATED_NOTICE: SessionNotice = {
   message: 'Twoja sesja wygasła lub została unieważniona. Zaloguj się ponownie.',
 };
 
+const SESSION_CHANGED_NOTICE: SessionNotice = {
+  kind: 'warning',
+  message: 'Wykryto zmianę aktywnej sesji. Odśwież stronę lub zaloguj się ponownie.',
+};
+
 const SESSION_REUSED_NOTICE: SessionNotice = {
   kind: 'error',
   message:
@@ -92,6 +99,7 @@ function createInitialState(): AuthState {
   return {
     status: 'initializing',
     sessionEpoch: 0,
+    suspendedFromEpoch: null,
     user: null,
     sessionExpiresAt: null,
     twoFactorChallenge: null,
@@ -139,7 +147,10 @@ export class AuthCoordinator {
    */
   private sessionEpoch = 0;
 
-  /** Client-side identifier of the current session generation shared across tabs via BroadcastChannel. */
+  /**
+   * Backend session identifier extracted from JWT `sid` claim (falling back to a local
+   * UUID only when the token has no `sid`), used strictly for cross-tab correlation.
+   */
   private currentSessionId: string | null = null;
   private currentSessionEstablishedAt = 0;
   private lastEventTimestamp = 0;
@@ -149,9 +160,13 @@ export class AuthCoordinator {
   private inFlightBootstrap: Promise<void> | null = null;
   private inFlightRefresh: InFlightRefreshEntry | null = null;
 
-  private isLoggingOut = false;
+  private activeLogoutEpoch: number | null = null;
   private isSuspendedForPostAction = false;
   private channel: AuthChannelHandle | null = null;
+
+  private get isLoggingOut(): boolean {
+    return this.activeLogoutEpoch !== null;
+  }
 
   getState = (): AuthState => this.state;
 
@@ -215,6 +230,7 @@ export class AuthCoordinator {
           user: null,
           sessionExpiresAt: null,
           twoFactorChallenge: null,
+          suspendedFromEpoch: null,
           ...(refreshResult.error.kind === 'auth_coordination_error'
             ? {
                 sessionNotice: {
@@ -244,6 +260,7 @@ export class AuthCoordinator {
           user: null,
           sessionExpiresAt: null,
           twoFactorChallenge: null,
+          suspendedFromEpoch: null,
         });
         return;
       }
@@ -252,6 +269,7 @@ export class AuthCoordinator {
         status: 'authenticated',
         user: meResult.data.user,
         twoFactorChallenge: null,
+        suspendedFromEpoch: null,
       });
     })().finally(() => {
       if (this.inFlightBootstrap === bootstrapPromise) {
@@ -280,7 +298,11 @@ export class AuthCoordinator {
       });
     }
 
-    if (this.accessToken !== null && this.accessToken !== failedAccessToken) {
+    if (
+      this.accessToken !== null &&
+      this.accessToken !== failedAccessToken &&
+      this.doesTokenMatchCurrentSession(this.accessToken)
+    ) {
       return Promise.resolve({ ok: true, accessToken: this.accessToken });
     }
 
@@ -310,7 +332,11 @@ export class AuthCoordinator {
 
             // Another tab may have rotated and broadcast a fresh access JWT for THIS SAME session
             // while we waited on the cross-tab lock.
-            if (this.accessToken !== null && this.accessToken !== failedAccessToken) {
+            if (
+              this.accessToken !== null &&
+              this.accessToken !== failedAccessToken &&
+              this.doesTokenMatchCurrentSession(this.accessToken)
+            ) {
               return { ok: true, accessToken: this.accessToken };
             }
 
@@ -332,9 +358,40 @@ export class AuthCoordinator {
             }
 
             if (result.ok) {
+              const refreshedSessionId = extractJwtSessionId(result.data.access_token);
               const now = this.nextTimestamp();
+
+              if (
+                this.currentSessionId !== null &&
+                refreshedSessionId !== null &&
+                refreshedSessionId !== this.currentSessionId
+              ) {
+                // The refresh cookie now belongs to a different backend session than the
+                // local context. Never attach the token to the old context, never retry
+                // the stale request, and do not broadcast logged_out for the newer session.
+                this.advanceSessionEpoch();
+                this.isSuspendedForPostAction = false;
+                this.setState({
+                  status: 'unauthenticated',
+                  user: null,
+                  sessionExpiresAt: null,
+                  twoFactorChallenge: null,
+                  suspendedFromEpoch: null,
+                  sessionNotice: SESSION_CHANGED_NOTICE,
+                });
+
+                return {
+                  ok: false,
+                  sessionInvalidated: false,
+                  error: {
+                    kind: 'request_aborted',
+                    message: 'Refresh returned a token belonging to a different session.',
+                  },
+                };
+              }
+
               if (this.currentSessionId === null) {
-                this.currentSessionId = createSessionId();
+                this.currentSessionId = refreshedSessionId ?? createSessionId();
                 this.currentSessionEstablishedAt = now;
               }
 
@@ -438,6 +495,7 @@ export class AuthCoordinator {
       if (result.data.two_factor_required) {
         this.advanceSessionEpoch();
         this.isSuspendedForPostAction = false;
+        this.activeLogoutEpoch = null;
         this.challengeToken = result.data.challenge_token;
 
         this.setState({
@@ -448,6 +506,7 @@ export class AuthCoordinator {
             expiresAt: Date.now() + result.data.expires_in * 1000,
             redirectTo,
           },
+          suspendedFromEpoch: null,
           sessionNotice: null,
         });
 
@@ -519,6 +578,7 @@ export class AuthCoordinator {
             user: null,
             sessionExpiresAt: null,
             twoFactorChallenge: null,
+            suspendedFromEpoch: null,
             sessionNotice: {
               kind: 'warning',
               message:
@@ -552,37 +612,65 @@ export class AuthCoordinator {
         user: null,
         sessionExpiresAt: null,
         twoFactorChallenge: null,
+        suspendedFromEpoch: null,
       });
     }
   }
 
   async logout(): Promise<LogoutOutcome> {
     const loggedOutSessionId = this.currentSessionId;
-    this.isLoggingOut = true;
     this.isSuspendedForPostAction = false;
     this.advanceSessionEpoch();
     const logoutEpoch = this.sessionEpoch;
+    this.activeLogoutEpoch = logoutEpoch;
 
     let outcome: LogoutOutcome;
+    let abortedBySessionChange = false;
 
     try {
-      const lockOutcome = await withOptionalCrossTabLock(AUTH_REFRESH_LOCK, async () => {
-        const result = await logoutAccount();
-        return result.ok ? { ok: true } : { ok: false, error: result.error };
-      });
+      const lockOutcome = await withCrossTabRefreshLock(
+        AUTH_REFRESH_LOCK,
+        async (): Promise<{ aborted: true } | { aborted: false; outcome: LogoutOutcome }> => {
+          // Allow queued microtask BroadcastChannel notifications from the prior lock
+          // holder to be processed before deciding whether this logout is still current.
+          await Promise.resolve();
 
-      if (lockOutcome.ok) {
-        outcome = lockOutcome.value;
+          if (this.sessionEpoch !== logoutEpoch) {
+            return { aborted: true };
+          }
+
+          const result = await logoutAccount();
+          return {
+            aborted: false,
+            outcome: result.ok ? { ok: true } : { ok: false, error: result.error },
+          };
+        },
+      );
+
+      if (!lockOutcome.ok) {
+        // Fail closed: do not send an uncoordinated POST /api/auth/logout when the
+        // cross-tab lock cannot be acquired, so another tab's newer session is never
+        // revoked by mistake. Clear local state and inform the user honestly.
+        outcome = { ok: false, error: createCoordinationError(lockOutcome.reason) };
+      } else if (lockOutcome.value.aborted) {
+        abortedBySessionChange = true;
+        outcome = {
+          ok: false,
+          error: {
+            kind: 'request_aborted',
+            message: 'Session changed before logout could execute.',
+          },
+        };
       } else {
-        // Never trap the user logged in if Web Locks fails to acquire during logout.
-        const fallbackResult = await logoutAccount();
-        outcome = fallbackResult.ok ? { ok: true } : { ok: false, error: fallbackResult.error };
+        outcome = lockOutcome.value.outcome;
       }
     } finally {
-      this.isLoggingOut = false;
+      if (this.activeLogoutEpoch === logoutEpoch) {
+        this.activeLogoutEpoch = null;
+      }
     }
 
-    if (this.sessionEpoch !== logoutEpoch) {
+    if (abortedBySessionChange || this.sessionEpoch !== logoutEpoch) {
       return outcome;
     }
 
@@ -599,16 +687,19 @@ export class AuthCoordinator {
       user: null,
       sessionExpiresAt: null,
       twoFactorChallenge: null,
+      suspendedFromEpoch: null,
       sessionNotice: notice,
     });
 
-    this.channel?.post({
-      type: 'logged_out',
-      tabId: this.tabId,
-      sessionId: loggedOutSessionId,
-      reason: 'logout',
-      emittedAt: this.nextTimestamp(),
-    });
+    if (loggedOutSessionId !== null || outcome.ok) {
+      this.channel?.post({
+        type: 'logged_out',
+        tabId: this.tabId,
+        sessionId: loggedOutSessionId,
+        reason: 'logout',
+        emittedAt: this.nextTimestamp(),
+      });
+    }
 
     return outcome;
   }
@@ -637,12 +728,18 @@ export class AuthCoordinator {
   /**
    * Used after backend operations that invalidate the current session while the UI
    * must display one-time sensitive output (e.g. 2FA recovery codes) before redirecting.
+   * Returns the new suspended session epoch, or `null` if the session already changed.
    */
-  suspendSessionForPostAction(): void {
+  suspendSessionForPostAction(expectedSessionEpoch?: number): number | null {
+    if (expectedSessionEpoch !== undefined && expectedSessionEpoch !== this.sessionEpoch) {
+      return null;
+    }
+
+    const previousEpoch = this.sessionEpoch;
     const suspendedSessionId = this.currentSessionId;
     this.isSuspendedForPostAction = true;
     this.advanceSessionEpoch();
-    this.setState({ sessionEpoch: this.sessionEpoch });
+    this.setState({ suspendedFromEpoch: previousEpoch });
 
     this.channel?.post({
       type: 'logged_out',
@@ -651,11 +748,22 @@ export class AuthCoordinator {
       reason: 'session_invalidated',
       emittedAt: this.nextTimestamp(),
     });
+
+    return this.sessionEpoch;
   }
 
-  clearLocalSession(notice: SessionNotice | null = null, broadcast = true): void {
+  clearLocalSession(
+    notice: SessionNotice | null = null,
+    broadcast = true,
+    expectedSessionEpoch?: number,
+  ): void {
+    if (expectedSessionEpoch !== undefined && expectedSessionEpoch !== this.sessionEpoch) {
+      return;
+    }
+
     const clearedSessionId = this.currentSessionId;
     this.isSuspendedForPostAction = false;
+    this.activeLogoutEpoch = null;
     this.advanceSessionEpoch();
 
     this.setState({
@@ -663,6 +771,7 @@ export class AuthCoordinator {
       user: null,
       sessionExpiresAt: null,
       twoFactorChallenge: null,
+      suspendedFromEpoch: null,
       sessionNotice: notice,
     });
 
@@ -681,6 +790,15 @@ export class AuthCoordinator {
     if (this.state.sessionNotice !== null) {
       this.setState({ sessionNotice: null });
     }
+  }
+
+  private doesTokenMatchCurrentSession(token: string): boolean {
+    if (this.currentSessionId === null) {
+      return true;
+    }
+
+    const tokenSessionId = extractJwtSessionId(token);
+    return tokenSessionId === null || tokenSessionId === this.currentSessionId;
   }
 
   private nextTimestamp(): number {
@@ -716,10 +834,12 @@ export class AuthCoordinator {
   private establishSession(payload: LoginAuthenticatedPayload): void {
     this.advanceSessionEpoch();
     this.isSuspendedForPostAction = false;
+    this.activeLogoutEpoch = null;
 
-    const newSessionId = createSessionId();
+    const newSessionId = extractJwtSessionId(payload.access_token) ?? createSessionId();
     const emittedAt = this.nextTimestamp();
 
+    this.terminatedSessionIds.delete(newSessionId);
     this.currentSessionId = newSessionId;
     this.currentSessionEstablishedAt = emittedAt;
     this.accessToken = payload.access_token;
@@ -731,6 +851,7 @@ export class AuthCoordinator {
       user: payload.user,
       sessionExpiresAt,
       twoFactorChallenge: null,
+      suspendedFromEpoch: null,
       sessionNotice: null,
     });
 
@@ -763,6 +884,7 @@ export class AuthCoordinator {
       user: null,
       sessionExpiresAt: null,
       twoFactorChallenge: null,
+      suspendedFromEpoch: null,
       sessionNotice: wasAuthenticated ? noticeForInvalidation(error) : this.state.sessionNotice,
     });
 
@@ -791,6 +913,11 @@ export class AuthCoordinator {
         return;
       }
 
+      const tokenSessionId = extractJwtSessionId(message.accessToken);
+      if (tokenSessionId !== null && tokenSessionId !== message.sessionId) {
+        return;
+      }
+
       // During bootstrap (`initializing`) with no known session yet, adopt the refreshed session
       // produced by the peer tab holding the refresh lock.
       if (this.currentSessionId === null) {
@@ -816,11 +943,13 @@ export class AuthCoordinator {
     }
 
     if (message.type === 'session_established') {
-      if (this.terminatedSessionIds.has(message.sessionId)) {
+      const resolvedSessionId = extractJwtSessionId(message.accessToken) ?? message.sessionId;
+
+      if (this.terminatedSessionIds.has(resolvedSessionId)) {
         return;
       }
 
-      if (message.sessionId === this.currentSessionId) {
+      if (resolvedSessionId === this.currentSessionId) {
         return;
       }
 
@@ -831,7 +960,8 @@ export class AuthCoordinator {
 
       this.advanceSessionEpoch();
       this.isSuspendedForPostAction = false;
-      this.currentSessionId = message.sessionId;
+      this.activeLogoutEpoch = null;
+      this.currentSessionId = resolvedSessionId;
       this.currentSessionEstablishedAt = message.emittedAt;
       this.accessToken = message.accessToken;
 
@@ -840,6 +970,7 @@ export class AuthCoordinator {
         user: message.user,
         sessionExpiresAt: message.sessionExpiresAt,
         twoFactorChallenge: null,
+        suspendedFromEpoch: null,
         sessionNotice: null,
       });
       return;
@@ -870,6 +1001,7 @@ export class AuthCoordinator {
       }
 
       const wasAuthenticated = this.state.status === 'authenticated';
+      this.activeLogoutEpoch = null;
       this.advanceSessionEpoch();
 
       this.setState({
@@ -877,6 +1009,7 @@ export class AuthCoordinator {
         user: null,
         sessionExpiresAt: null,
         twoFactorChallenge: null,
+        suspendedFromEpoch: null,
         sessionNotice:
           wasAuthenticated && message.reason === 'session_invalidated'
             ? SESSION_INVALIDATED_NOTICE

@@ -115,13 +115,17 @@ walidację formularzy i polską lokalizację błędów API zgodnie z
   kontekstu sesji (logowanie, ponowne logowanie tego samego
   użytkownika, zmiana konta, wylogowanie, unieważnienie sesji,
   operacje bezpieczeństwa unieważniające sesję oraz przełączenie
-  sesji z innej karty) zwiększa monotoniczny licznik `sessionEpoch`
-  i nadaje nowy identyfikator `sessionId`. Zwykłe odnowienie access
-  JWT w obrębie tej samej sesji nie zmienia `sessionEpoch` ani
-  `sessionId`. Pozwala to odrzucać opóźnione odpowiedzi z poprzedniej
-  sesji, zapobiegać dziedziczeniu trwającego `refresh` (single-flight)
-  przez nową sesję oraz automatycznie resetować stan komponentów
-  zależnych od sesji.
+  sesji z innej karty) zwiększa monotoniczny licznik `sessionEpoch`.
+  Identyfikator sesji (`sessionId`) odczytywany jest z claimu `sid`
+  w payloadzie access JWT (wyłącznie na potrzeby korelacji sesji
+  między kartami, nie do autoryzacji), dzięki czemu karty otwarte
+  po wcześniejszym zalogowaniu spójnie identyfikują tę samą sesję
+  backendową. Zwykłe odnowienie access JWT w obrębie tej samej sesji
+  nie zmienia `sessionEpoch` ani `sessionId`. Jeżeli odpowiedź
+  `POST /api/auth/refresh` zwróci JWT należący do innego `sid` niż
+  bieżący kontekst karty, token zostaje odrzucony, stare żądanie nie
+  jest ponawiane, a lokalna sesja jest czyszczona bez unieważniania
+  nowej sesji.
 - **Odtwarzanie sesji i koordynacja między kartami (fail-closed):**
   przy starcie aplikacja wykonuje jednorazowy bootstrap
   (`POST /api/auth/refresh` → `GET /api/auth/me`) odporny na
@@ -130,11 +134,16 @@ walidację formularzy i polską lokalizację błędów API zgodnie z
   i serializowane pomiędzy kartami przez Web Locks API
   (`mealmind.auth.refresh`), razem z operacjami modyfikującymi
   wspólne ciasteczko refresh (`login`, `verifyTwoFactor`, `logout`).
-  Komunikaty `BroadcastChannel` (`mealmind.auth`:
-  `session_refreshed`, `session_established`, `logged_out`) przenoszą
-  `sessionId` i znacznik czasu, dzięki czemu opóźnione komunikaty
-  poprzedniej sesji nie nadpisują tokena ani nie wylogowują nowego
-  użytkownika.
+  Operacja wylogowania (`logout`) weryfikuje aktualność
+  `sessionEpoch` po uzyskaniu blokady `mealmind.auth.refresh`
+  (zanim wyśle `POST /api/auth/logout`) oraz działa w trybie
+  fail-closed — przy błędzie lub braku blokady nie wysyła
+  nieskoordynowanego żądania wylogowania i informuje użytkownika, że
+  zakończono sesję wyłącznie lokalnie. Komunikaty `BroadcastChannel`
+  (`mealmind.auth`: `session_refreshed`, `session_established`,
+  `logged_out`) przenoszą `sessionId` i znacznik czasu, dzięki czemu
+  opóźnione komunikaty poprzedniej sesji nie nadpisują tokena ani
+  nie wylogowują nowego użytkownika.
 - **Zachowanie bez Web Locks API lub BroadcastChannel i ograniczenia
   kompatybilności:** mechanizm odnawiania sesji działa w trybie
   **fail-closed** — jeżeli przeglądarka nie udostępnia Web Locks API
@@ -182,7 +191,14 @@ walidację formularzy i polską lokalizację błędów API zgodnie z
     z lokalnym generowaniem kodu QR (`qrcode.react`, bez zapytań
     zewnętrznych), jednorazowa prezentacja 10 kodów odzyskiwania
     przed ponownym logowaniem, regeneracja kodów oraz dezaktywacja
-    TOTP po ponownym uwierzytelnieniu,
+    TOTP po ponownym uwierzytelnieniu. Poufny stan widoku (aktualne
+    hasła, sekret TOTP, kod QR, kody potwierdzające, formularze
+    ponownego uwierzytelniania i kody odzyskiwania) jest powiązany
+    z aktywną generacją sesji (`suspendedFromEpoch ?? sessionEpoch`),
+    więc zmiana sesji natychmiast czyści dane poprzedniego
+    użytkownika i odrzuca opóźnione odpowiedzi, zachowując przy tym
+    jednorazową prezentację 10 kodów po aktywacji TOTP bez ryzyka
+    wylogowania nowej sesji w cleanupie,
   - `/admin` (`AdminView`) — podstawowa chroniona trasa dla roli
     administratora.
 

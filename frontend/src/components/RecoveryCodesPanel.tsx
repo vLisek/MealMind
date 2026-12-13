@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Checkbox } from './ui';
 
 export interface RecoveryCodesPanelProps {
@@ -22,6 +22,14 @@ export function RecoveryCodesPanel({
     kind: 'success' | 'error';
     text: string;
   } | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   async function handleCopyCodes() {
     const formatted = codes.join('\n');
@@ -36,11 +44,17 @@ export function RecoveryCodesPanel({
 
     try {
       await navigator.clipboard.writeText(formatted);
+      if (!isMountedRef.current) {
+        return;
+      }
       setCopyFeedback({
         kind: 'success',
         text: 'Wszystkie kody odzyskiwania zostały skopiowane do schowka.',
       });
     } catch {
+      if (!isMountedRef.current) {
+        return;
+      }
       setCopyFeedback({
         kind: 'error',
         text: 'Nie udało się skopiować kodów do schowka. Zapisz je ręcznie.',

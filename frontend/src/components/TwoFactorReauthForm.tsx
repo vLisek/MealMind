@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   getApiErrorMessage,
   mapFieldValidationErrors,
+  useOptionalAuth,
   validateExistingPassword,
   validateRecoveryCode,
   validateTotpCode,
@@ -27,7 +28,7 @@ export interface TwoFactorReauthFormProps<T> {
     requiredError: string;
   };
   onSubmitRequest: (payload: TwoFactorReauthRequest) => Promise<ApiResult<T>>;
-  onSuccess: (data: T) => void;
+  onSuccess: (data: T, sessionEpoch: number) => void;
   onTwoFactorNotEnabled?: () => void;
 }
 
@@ -39,6 +40,7 @@ export function TwoFactorReauthForm<T>({
   onSuccess,
   onTwoFactorNotEnabled,
 }: TwoFactorReauthFormProps<T>) {
+  const auth = useOptionalAuth();
   const [method, setMethod] = useState<ReauthMethod>('totp');
   const [currentPassword, setCurrentPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
@@ -47,6 +49,20 @@ export function TwoFactorReauthForm<T>({
   const [fieldErrors, setFieldErrors] = useState<ReauthFieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const isMountedRef = useRef(true);
+  const sessionEpochRef = useRef(auth?.sessionEpoch ?? 0);
+
+  useEffect(() => {
+    sessionEpochRef.current = auth?.sessionEpoch ?? 0;
+  }, [auth?.sessionEpoch]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const clearFieldError = (field: keyof ReauthFieldErrors) => {
     setFieldErrors((current) => {
@@ -109,6 +125,8 @@ export function TwoFactorReauthForm<T>({
       return;
     }
 
+    const startEpoch = sessionEpochRef.current;
+
     setFieldErrors({});
     setFormError(null);
     setIsSubmitting(true);
@@ -121,7 +139,15 @@ export function TwoFactorReauthForm<T>({
 
       const result = await onSubmitRequest(payload);
 
+      if (!isMountedRef.current || sessionEpochRef.current !== startEpoch) {
+        return;
+      }
+
       if (!result.ok) {
+        if (result.error.kind === 'request_aborted') {
+          return;
+        }
+
         if (result.error.kind === 'api_error' && result.error.code === 'two_factor_not_enabled') {
           onTwoFactorNotEnabled?.();
         }
@@ -143,9 +169,11 @@ export function TwoFactorReauthForm<T>({
       setTotpCode('');
       setRecoveryCode('');
       setIsConfirmed(false);
-      onSuccess(result.data);
+      onSuccess(result.data, startEpoch);
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current && sessionEpochRef.current === startEpoch) {
+        setIsSubmitting(false);
+      }
     }
   }
 
