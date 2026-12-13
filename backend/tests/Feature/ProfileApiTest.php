@@ -22,6 +22,12 @@ class ProfileApiTest extends TestCase
     {
         parent::setUp();
         Cache::flush();
+
+        config([
+            'security.jwt.secret' => str_repeat('ab', 32),
+            'security.jwt.access_ttl_seconds' => 900,
+            'security.session.ttl_seconds' => 604800,
+        ]);
     }
 
     private function createUserWithProfile(
