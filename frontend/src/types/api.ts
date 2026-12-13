@@ -193,3 +193,46 @@ export interface RecoveryCodesPayload {
 
 /** Request payload for `DELETE /api/auth/2fa` and `POST /api/auth/2fa/recovery-codes`. */
 export type TwoFactorReauthRequest = { current_password: string } & SecondFactorInput;
+
+/** Supported dietary preference identifiers returned and accepted by the profile API. */
+export type DietType = 'omnivore' | 'vegetarian' | 'vegan' | 'pescatarian' | 'flexitarian';
+
+/** Supported nutrition goal identifiers returned and accepted by the profile API. */
+export type NutritionGoal = 'maintain' | 'lose_weight' | 'gain_muscle';
+
+/** Profile representation returned inside `GET /api/profile` and `PATCH /api/profile`. */
+export interface UserProfile {
+  diet_type: DietType | null;
+  allergies: string[];
+  intolerances: string[];
+  food_preferences: string[];
+  food_restrictions: string[];
+  nutrition_goal: NutritionGoal | null;
+  daily_calorie_target: number | null;
+  protein_target_g: number | null;
+  carbohydrate_target_g: number | null;
+  fat_target_g: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+/** `data` payload returned by `GET /api/profile` and `PATCH /api/profile`. */
+export interface UserProfilePayload {
+  user: AuthUser;
+  profile: UserProfile;
+}
+
+/** Partial update request payload for `PATCH /api/profile`. */
+export interface UpdateProfileRequest {
+  name?: string;
+  diet_type?: DietType | null;
+  allergies?: string[];
+  intolerances?: string[];
+  food_preferences?: string[];
+  food_restrictions?: string[];
+  nutrition_goal?: NutritionGoal | null;
+  daily_calorie_target?: number | null;
+  protein_target_g?: number | null;
+  carbohydrate_target_g?: number | null;
+  fat_target_g?: number | null;
+}

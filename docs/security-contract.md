@@ -16,7 +16,9 @@ bezpieczeństwa dla M02 (Core & Security). Model danych opisuje
 > wiadomości e-mail, Mailpit oraz atomowe unieważnianie poświadczeń.
 > Issue #26 wprowadziło drugi składnik uwierzytelniania TOTP, challenge
 > drugiego etapu logowania oraz kody odzyskiwania.
-> Integracja frontendowa pozostaje w zakresie kolejnych Issues.
+> Issue #30 wprowadziło endpointy profilu użytkownika (`GET /api/profile`,
+> `PATCH /api/profile`), walidację domenową preferencji żywieniowych oraz
+> widok `/profile` w aplikacji frontendowej.
 > Znacznik **[M01]** oznacza zachowanie istniejące od M01,
 > a **[#N]** wskazuje Issue odpowiedzialne za dany element.
 
@@ -679,8 +681,8 @@ Wszystkie znaczniki czasu to `TIMESTAMPTZ`; FK do `users` z
 | POST | `/api/auth/2fa/verify` | #26 | zaimplementowany |
 | DELETE | `/api/auth/2fa` | #26 | zaimplementowany |
 | POST | `/api/auth/2fa/recovery-codes` | #26 | zaimplementowany |
-| GET | `/api/profile` | #30 | planowany |
-| PATCH | `/api/profile` | #30 | planowany |
+| GET | `/api/profile` | #30 | zaimplementowany |
+| PATCH | `/api/profile` | #30 | zaimplementowany |
 
 ### Szczegóły endpointów
 
@@ -964,7 +966,40 @@ Reprezentacja **nigdy** nie zawiera `password`, `remember_token`,
   `name` nie może być pustym ciągiem. Kolekcje muszą być tablicami
   (nie obiektami); `daily_calorie_target` > 0, cele makroskładników ≥ 0
   (zgodnie z ograniczeniami w bazie).
-- Walidacja domenowa (słowniki wartości, limity) i implementacja — zakres #30.
+- **Walidacja domenowa (#30):**
+  - `name` — niepusty ciąg po usunięciu otaczających białych znaków,
+    maks. 255 znaków, bez znaków sterujących, niedozwolone `null`.
+  - `diet_type` — `null` lub enum `App\Enums\DietType`: `omnivore`,
+    `vegetarian`, `vegan`, `pescatarian`, `flexitarian`.
+  - `nutrition_goal` — `null` lub enum `App\Enums\NutritionGoal`:
+    `maintain`, `lose_weight`, `gain_muscle`.
+  - Kolekcje (`allergies`, `intolerances`, `food_preferences`,
+    `food_restrictions`) — wyłącznie tablice JSON (pusty obiekt `{}`
+    jest rozróżniany od `[]` i odrzucany jako `422`), maks. 50
+    elementów po maks. 64 znaki, elementy są przycinane, zamieniane na
+    małe litery i deduplikowane; puste elementy oraz znaki sterujące są
+    odrzucane. Sugerowane zestawy wartości (m.in. alergie `peanuts`,
+    `tree_nuts`, `gluten`, `milk`, `eggs`, `soy`, `fish`, `crustaceans`,
+    `sesame`, `celery`, `mustard`, `molluscs`, `lupin`, `sulphites`;
+    nietolerancje `lactose`, `fructose`, `gluten`, `sorbitol`;
+    preferencje `spicy`, `sweet`, `quick`, `high_protein`, `low_sugar`,
+    `budget_friendly`; ograniczenia `pork`, `beef`, `alcohol`,
+    `added_sugar`, `processed_food`) mają charakter pomocniczy —
+    użytkownik może dodawać własne pozycje.
+  - `daily_calorie_target` — liczba całkowita `1–10000` (kcal/dzień)
+    lub `null`.
+  - `protein_target_g`, `carbohydrate_target_g`, `fat_target_g` —
+    liczba `0–1000` (g/dzień, maks. 2 miejsca po przecinku) lub `null`.
+    Wartość `0` jest poprawną, jawnie ustawioną wartością.
+- **Reprezentacja JSON i aktualizacja (#30):** `UserProfileResource`
+  jawnie serializuje pola profilu (bez `user_id`) i konwertuje wartości
+  `decimal:2` makroskładników na liczby JSON (lub `null`). Jednoczesna
+  aktualizacja `users.name` oraz `user_profiles` odbywa się w jednej
+  transakcji bazodanowej (`App\Services\ProfileService`) i **nie**
+  zwiększa `auth_version` ani nie unieważnia bieżącej sesji. Odpowiedzi
+  `GET` i `PATCH` zawierają nagłówek `Cache-Control: no-store`, a dane
+  profilu nie są zapisywane w logach ani przekazywane usługom
+  zewnętrznym.
 
 #### Zadania (`/api/tasks`) po #24
 

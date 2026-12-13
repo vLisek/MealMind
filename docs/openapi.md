@@ -43,6 +43,7 @@ backend/
 │       ├── Endpoints/
 │       │   ├── AuthEndpoints.php
 │       │   ├── PasswordResetEndpoints.php
+│       │   ├── ProfileEndpoints.php
 │       │   ├── SystemEndpoints.php
 │       │   ├── TaskEndpoints.php
 │       │   └── TwoFactorEndpoints.php
@@ -57,6 +58,7 @@ backend/
 │           ├── AuthSchemas.php
 │           ├── ErrorSchemas.php
 │           ├── PasswordResetSchemas.php
+│           ├── ProfileSchemas.php
 │           ├── TaskSchemas.php
 │           └── TwoFactorSchemas.php
 ├── config/
@@ -195,8 +197,8 @@ zasad kontroli dostępu.
 
 ## Zakres dokumentacji
 
-Na etapie realizacji zadania #27 dokumentacja obejmuje
-16 operacji API dostarczonych w ramach M01 i M02.
+Dokumentacja obejmuje 18 operacji API dostarczonych w ramach M01 i M02
+(16 z #27 oraz 2 operacje profilu z #30).
 
 | Metoda | Endpoint | Uwierzytelnianie |
 | --- | --- | --- |
@@ -216,6 +218,8 @@ Na etapie realizacji zadania #27 dokumentacja obejmuje
 | DELETE | `/auth/2fa` | Bearer JWT, ponowne uwierzytelnienie |
 | POST | `/auth/2fa/recovery-codes` | Bearer JWT, ponowne uwierzytelnienie |
 | POST | `/auth/2fa/verify` | Challenge token, drugi składnik, CSRF |
+| GET | `/profile` | Bearer JWT |
+| PATCH | `/profile` | Bearer JWT |
 
 Wszystkie ścieżki są względne wobec adresu bazowego API:
 

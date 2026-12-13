@@ -7,6 +7,7 @@ use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\Auth\ResetPasswordController;
 use App\Http\Controllers\Auth\SessionController;
 use App\Http\Controllers\Auth\TwoFactorController;
+use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\TaskController;
 use App\Http\Middleware\AuthenticateJwt;
 use App\Http\Middleware\EnsureAuthCsrf;
@@ -38,6 +39,19 @@ Route::post('/tasks', [TaskController::class, 'store'])
     ]);
 
 Route::get('/tasks/{task}', [TaskController::class, 'show'])
+    ->middleware([
+        AuthenticateJwt::class,
+        ThrottleAuthRequests::class.':authenticated-api',
+    ]);
+
+// Authenticated user profile and dietary preferences (#30).
+Route::get('/profile', [ProfileController::class, 'show'])
+    ->middleware([
+        AuthenticateJwt::class,
+        ThrottleAuthRequests::class.':authenticated-api',
+    ]);
+
+Route::patch('/profile', [ProfileController::class, 'update'])
     ->middleware([
         AuthenticateJwt::class,
         ThrottleAuthRequests::class.':authenticated-api',

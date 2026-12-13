@@ -25,6 +25,11 @@ import type {
   TwoFactorSetupRequest,
   UserRole,
   VerifyTwoFactorRequest,
+  DietType,
+  NutritionGoal,
+  UpdateProfileRequest,
+  UserProfile,
+  UserProfilePayload,
 } from '../types/api';
 
 /**
@@ -658,6 +663,66 @@ function isRecoveryCodesPayload(value: unknown): value is RecoveryCodesPayload {
   );
 }
 
+const DIET_TYPES: ReadonlySet<DietType> = new Set([
+  'omnivore',
+  'vegetarian',
+  'vegan',
+  'pescatarian',
+  'flexitarian',
+]);
+
+const NUTRITION_GOALS: ReadonlySet<NutritionGoal> = new Set([
+  'maintain',
+  'lose_weight',
+  'gain_muscle',
+]);
+
+function isDietType(value: unknown): value is DietType {
+  return typeof value === 'string' && DIET_TYPES.has(value as DietType);
+}
+
+function isNutritionGoal(value: unknown): value is NutritionGoal {
+  return typeof value === 'string' && NUTRITION_GOALS.has(value as NutritionGoal);
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isNullableInteger(value: unknown): value is number | null {
+  return value === null || (typeof value === 'number' && Number.isInteger(value));
+}
+
+function isNullableFiniteNumber(value: unknown): value is number | null {
+  return value === null || (typeof value === 'number' && Number.isFinite(value));
+}
+
+function isUserProfile(value: unknown): value is UserProfile {
+  return (
+    isPlainObject(value) &&
+    (value.diet_type === null || isDietType(value.diet_type)) &&
+    isStringArray(value.allergies) &&
+    isStringArray(value.intolerances) &&
+    isStringArray(value.food_preferences) &&
+    isStringArray(value.food_restrictions) &&
+    (value.nutrition_goal === null || isNutritionGoal(value.nutrition_goal)) &&
+    isNullableInteger(value.daily_calorie_target) &&
+    (value.daily_calorie_target === null || value.daily_calorie_target > 0) &&
+    isNullableFiniteNumber(value.protein_target_g) &&
+    (value.protein_target_g === null || value.protein_target_g >= 0) &&
+    isNullableFiniteNumber(value.carbohydrate_target_g) &&
+    (value.carbohydrate_target_g === null || value.carbohydrate_target_g >= 0) &&
+    isNullableFiniteNumber(value.fat_target_g) &&
+    (value.fat_target_g === null || value.fat_target_g >= 0) &&
+    (value.created_at === null || typeof value.created_at === 'string') &&
+    (value.updated_at === null || typeof value.updated_at === 'string')
+  );
+}
+
+function isUserProfilePayload(value: unknown): value is UserProfilePayload {
+  return isPlainObject(value) && isAuthUser(value.user) && isUserProfile(value.profile);
+}
+
 function buildSecondFactorBody(
   input: { code: string } | { recovery_code: string },
 ): { code: string } | { recovery_code: string } {
@@ -838,6 +903,29 @@ export function regenerateRecoveryCodes(
       ...buildSecondFactorBody(payload),
     },
     validateData: isRecoveryCodesPayload,
+    ...options,
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Profile and dietary preferences endpoints (#30)                            */
+/* -------------------------------------------------------------------------- */
+
+export function getProfile(options?: AuthenticatedCallOptions) {
+  return apiFetch<UserProfilePayload>('/profile', {
+    method: 'GET',
+    auth: 'bearer',
+    validateData: isUserProfilePayload,
+    ...options,
+  });
+}
+
+export function updateProfile(payload: UpdateProfileRequest, options?: AuthenticatedCallOptions) {
+  return apiFetch<UserProfilePayload>('/profile', {
+    method: 'PATCH',
+    auth: 'bearer',
+    body: payload,
+    validateData: isUserProfilePayload,
     ...options,
   });
 }

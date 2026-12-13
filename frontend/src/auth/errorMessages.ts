@@ -137,6 +137,7 @@ export function getApiErrorMessage(
 
 function translateSingleFieldDetail(field: string, rawMessage: string): string {
   const lower = rawMessage.toLowerCase();
+  const baseField = field.split('.')[0];
 
   if (field === 'email') {
     if (lower.includes('cannot be used') || lower.includes('already been taken')) {
@@ -152,8 +153,11 @@ function translateSingleFieldDetail(field: string, rawMessage: string): string {
   }
 
   if (field === 'name') {
-    if (lower.includes('required')) {
+    if (lower.includes('required') || lower.includes('empty')) {
       return 'Podaj imię lub nazwę użytkownika.';
+    }
+    if (lower.includes('control')) {
+      return 'Nazwa użytkownika zawiera niedozwolone znaki sterujące.';
     }
     if (lower.includes('max') || lower.includes('greater than')) {
       return 'Nazwa może mieć maksymalnie 255 znaków.';
@@ -220,6 +224,60 @@ function translateSingleFieldDetail(field: string, rawMessage: string): string {
 
   if (field === 'challenge_token') {
     return 'Sesja weryfikacji dwuetapowej jest nieprawidłowa. Zaloguj się ponownie.';
+  }
+
+  if (baseField === 'diet_type') {
+    return 'Wybrany rodzaj diety jest nieprawidłowy.';
+  }
+
+  if (baseField === 'nutrition_goal') {
+    return 'Wybrany cel żywieniowy jest nieprawidłowy.';
+  }
+
+  if (
+    baseField === 'allergies' ||
+    baseField === 'intolerances' ||
+    baseField === 'food_preferences' ||
+    baseField === 'food_restrictions'
+  ) {
+    if (lower.includes('more than')) {
+      return 'Możesz dodać maksymalnie 50 pozycji na liście.';
+    }
+    if (lower.includes('greater than')) {
+      return 'Każda pozycja może mieć maksymalnie 64 znaki.';
+    }
+    if (lower.includes('control')) {
+      return 'Pozycje na liście nie mogą zawierać znaków sterujących.';
+    }
+    if (lower.includes('empty')) {
+      return 'Pozycje na liście nie mogą być puste.';
+    }
+    return 'Lista zawiera nieprawidłowe wartości.';
+  }
+
+  if (baseField === 'daily_calorie_target') {
+    if (lower.includes('integer')) {
+      return 'Dzienny cel kaloryczny musi być liczbą całkowitą.';
+    }
+    return 'Dzienny cel kaloryczny musi mieścić się w zakresie od 1 do 10 000 kcal.';
+  }
+
+  if (
+    baseField === 'protein_target_g' ||
+    baseField === 'carbohydrate_target_g' ||
+    baseField === 'fat_target_g'
+  ) {
+    if (lower.includes('decimal')) {
+      return 'Podaj maksymalnie dwa miejsca po przecinku.';
+    }
+    if (lower.includes('between')) {
+      return 'Wartość musi mieścić się w zakresie od 0 do 1000 g.';
+    }
+    return 'Podaj poprawną wartość liczbową (od 0 do 1000 g).';
+  }
+
+  if (lower.includes('not allowed')) {
+    return 'To pole nie może zostać zmodyfikowane w tym formularzu.';
   }
 
   if (lower.includes('required')) {

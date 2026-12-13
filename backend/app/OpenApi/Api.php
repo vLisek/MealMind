@@ -33,6 +33,10 @@ use OpenApi\Spec as OA;
     name: 'Two-Factor Authentication',
     description: 'Uwierzytelnianie dwuskładnikowe TOTP i kody odzyskiwania.'
 )]
+#[OA\Tag(
+    name: 'Profile',
+    description: 'Zarządzanie profilem użytkownika oraz preferencjami i celami żywieniowymi.'
+)]
 #[OA\Security\Scheme\Http(
     component: 'bearerAuth',
     scheme: 'bearer',
