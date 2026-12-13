@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
+import { useOptionalAuth } from '../auth';
 import { AppLayout, type AppLayoutContentWidth } from '../components/AppLayout';
-import { PROTECTED_NAV_ITEMS, type NavigationItem } from './navigation';
+import { AuthHeaderControls } from '../components/AuthHeaderControls';
+import { getNavigationItemsForUser, PROTECTED_NAV_ITEMS, type NavigationItem } from './navigation';
 
 export interface ProtectedLayoutProps {
   contentWidth?: AppLayoutContentWidth;
@@ -9,22 +11,29 @@ export interface ProtectedLayoutProps {
   children?: ReactNode;
 }
 
-/**
- * Structural layout shell reserved for future authenticated routes.
- * Route protection and authentication state will be integrated in #29.
- */
 export function ProtectedLayout({
   contentWidth = 'default',
-  navItems = PROTECTED_NAV_ITEMS,
+  navItems,
   headerActions,
   children,
 }: ProtectedLayoutProps) {
+  const auth = useOptionalAuth();
+
+  const resolvedNavItems =
+    navItems ?? (auth ? getNavigationItemsForUser(auth.user) : PROTECTED_NAV_ITEMS);
+  const resolvedHeaderActions =
+    headerActions ?? (auth?.isAuthenticated ? <AuthHeaderControls variant="desktop" /> : undefined);
+  const mobileFooter = auth?.isAuthenticated
+    ? (closeMenu: () => void) => <AuthHeaderControls variant="mobile" onAfterLogout={closeMenu} />
+    : undefined;
+
   return (
     <AppLayout
       layoutVariant="protected"
       contentWidth={contentWidth}
-      navItems={navItems}
-      headerActions={headerActions}
+      navItems={resolvedNavItems}
+      headerActions={resolvedHeaderActions}
+      mobileFooter={mobileFooter}
     >
       {children}
     </AppLayout>

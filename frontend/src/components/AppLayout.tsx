@@ -14,6 +14,7 @@ export interface AppLayoutProps {
   layoutVariant?: AppLayoutVariant;
   contentWidth?: AppLayoutContentWidth;
   headerActions?: ReactNode;
+  mobileFooter?: ReactNode | ((closeMenu: () => void) => ReactNode);
   children?: ReactNode;
 }
 
@@ -22,6 +23,7 @@ export function AppLayout({
   layoutVariant = 'public',
   contentWidth = 'default',
   headerActions,
+  mobileFooter,
   children,
 }: AppLayoutProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -257,6 +259,11 @@ export function AppLayout({
                 </li>
               ))}
             </ul>
+            {mobileFooter && (
+              <div className="app-nav-mobile__footer">
+                {typeof mobileFooter === 'function' ? mobileFooter(closeMobileMenu) : mobileFooter}
+              </div>
+            )}
           </nav>
         )}
       </header>

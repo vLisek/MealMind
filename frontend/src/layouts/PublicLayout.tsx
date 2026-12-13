@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
+import { useOptionalAuth } from '../auth';
 import { AppLayout, type AppLayoutContentWidth } from '../components/AppLayout';
-import { PUBLIC_NAV_ITEMS, type NavigationItem } from './navigation';
+import { AuthHeaderControls } from '../components/AuthHeaderControls';
+import { getNavigationItemsForUser, PUBLIC_NAV_ITEMS, type NavigationItem } from './navigation';
 
 export interface PublicLayoutProps {
   contentWidth?: AppLayoutContentWidth;
@@ -11,16 +13,27 @@ export interface PublicLayoutProps {
 
 export function PublicLayout({
   contentWidth = 'default',
-  navItems = PUBLIC_NAV_ITEMS,
+  navItems,
   headerActions,
   children,
 }: PublicLayoutProps) {
+  const auth = useOptionalAuth();
+
+  const resolvedNavItems =
+    navItems ?? (auth ? getNavigationItemsForUser(auth.user) : PUBLIC_NAV_ITEMS);
+  const resolvedHeaderActions =
+    headerActions ?? (auth?.isAuthenticated ? <AuthHeaderControls variant="desktop" /> : undefined);
+  const mobileFooter = auth?.isAuthenticated
+    ? (closeMenu: () => void) => <AuthHeaderControls variant="mobile" onAfterLogout={closeMenu} />
+    : undefined;
+
   return (
     <AppLayout
       layoutVariant="public"
       contentWidth={contentWidth}
-      navItems={navItems}
-      headerActions={headerActions}
+      navItems={resolvedNavItems}
+      headerActions={resolvedHeaderActions}
+      mobileFooter={mobileFooter}
     >
       {children}
     </AppLayout>
