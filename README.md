@@ -6,6 +6,16 @@ MealMind to aplikacja internetowa wspierająca organizację przepisów kulinarny
 
 Projekt łączy klasyczne funkcjonalności aplikacji internetowej z uczeniem maszynowym, optymalizacją matematyczną oraz sztuczną inteligencją, wspierając użytkownika w podejmowaniu codziennych decyzji żywieniowych.
 
+## Zrealizowane funkcjonalności (M02 — Core & Security)
+
+- **Uwierzytelnianie i sesje JWT (#23, #29):** rejestracja konta z automatycznym utworzeniem profilu, logowanie, odnowienie sesji z atomową rotacją refresh tokena w HttpOnly cookie, wykrywanie ponownego użycia tokena (replay), wylogowanie, ochrona CSRF, rate limiting oraz koordynacja sesji między kartami (single-flight, Web Locks API, BroadcastChannel).
+- **Autoryzacja i izolacja danych (#24):** Laravel Policies i Gates (bez globalnego omijania przez administratora), kontrola własności zasobów oraz zabezpieczenie endpointów zadań asynchronicznych (`POST /api/tasks`, `GET /api/tasks/{id}`).
+- **Resetowanie hasła (#25, #29):** jednorazowe tokeny resetujące (Argon2id, ważność 30 minut), asynchroniczna wysyłka wiadomości e-mail przez kolejkę i Mailpit oraz atomowe unieważnianie wszystkich wcześniejszych sesji.
+- **Drugi składnik uwierzytelniania TOTP (#26, #29):** konfiguracja TOTP (RFC 6238) z lokalnym generowaniem kodu QR, dwuetapowe logowanie z jednorazowym challenge, 10 kodów odzyskiwania, regeneracja kodów oraz dezaktywacja TOTP po ponownym uwierzytelnieniu.
+- **Profil użytkownika i preferencje żywieniowe (#22, #30):** endpointy `GET /api/profile` i `PATCH /api/profile` z walidacją domenową i widok `/profile` (nazwa użytkownika, rodzaj diety, alergie, nietolerancje, preferencje, ograniczenia, cel żywieniowy oraz dzienne cele kaloryczne i makroskładników).
+- **Application Shell, Design System i motywy (#28):** responsywny szkielet aplikacji, zestaw współdzielonych komponentów UI oraz obsługa motywów `light`, `dark` i `system`.
+- **Dokumentacja REST API (#27, #30):** specyfikacja OpenAPI 3.1.0 dla 18 operacji API, Swagger UI pod `/api-docs` (środowisko lokalne) oraz automatyczna walidacja specyfikacji w CI.
+
 ## Planowane funkcjonalności
 
 ### Książka kucharska
@@ -51,7 +61,7 @@ Projekt łączy klasyczne funkcjonalności aplikacji internetowej z uczeniem mas
 | Konteneryzacja | Docker, Docker Compose |
 | Lokalna poczta elektroniczna | Mailpit |
 | Ciągła integracja | GitHub Actions |
-| Dokumentacja API | OpenAPI, Swagger |
+| Dokumentacja API | OpenAPI 3.1.0, Swagger UI |
 | Kontrola wersji | Git, GitHub |
 | Zarządzanie projektem | GitHub Issues, GitHub Projects |
 
@@ -125,7 +135,10 @@ Wszystkie polecenia należy wykonywać w głównym katalogu repozytorium.
    ```
 
    Nie nadpisuj istniejącego pliku `.env`. Dostosuj przykładowe
-   hasła przed pierwszą inicjalizacją bazy danych.
+   hasła przed pierwszą inicjalizacją bazy danych oraz ustaw
+   `JWT_SECRET` (32 losowe bajty zapisane jako 64 małe znaki
+   szesnastkowe, niezależne od `APP_KEY` — instrukcja generowania
+   w [backend/README.md](backend/README.md#jwt-i-bezpieczeństwo)).
 
 2. Zbuduj obraz backendu i wygeneruj klucz aplikacji Laravel.
 
@@ -160,6 +173,14 @@ Wszystkie polecenia należy wykonywać w głównym katalogu repozytorium.
    docker compose up -d --build --wait
    docker compose ps
    ```
+
+6. Wygeneruj lokalną specyfikację OpenAPI (nie jest przechowywana w repozytorium).
+
+   ```bash
+   docker compose exec backend php artisan l5-swagger:generate
+   ```
+
+   Szczegóły: [docs/openapi.md](docs/openapi.md).
 
 ### Dostęp do usług
 
@@ -249,9 +270,12 @@ Szczegółowe informacje znajdują się w [dokumentacji bazy danych](docs/databa
 - [Python Service](python-service/README.md)
 - [PostgreSQL](docs/database.md)
 - [Komunikacja frontend–backend](docs/service-communication.md)
+- [Design System i Application Shell](docs/design-system.md)
 - [Model danych użytkownika i profilu](docs/core-data-model.md)
 - [Kontrakt bezpieczeństwa M02](docs/security-contract.md)
 - [Dokumentacja OpenAPI i Swagger UI](docs/openapi.md)
+- [Raport weryfikacji środowiska deweloperskiego (M01)](docs/development-environment-verification.md)
+- [Raport weryfikacji Core & Security (M02)](docs/core-security-verification.md)
 
 ## Continuous Integration
 
@@ -306,21 +330,21 @@ Rozwój aplikacji jest podzielony na kamienie milowe oraz tygodniowe sprinty.
 
 ## Status projektu
 
-**W trakcie rozwoju — M01: Project Foundation**
+**Zakończono M02: Core & Security — gotowość do rozpoczęcia M03**
 
-Przygotowano strukturę repozytorium, standardy pracy zespołowej,
-podstawowe komponenty aplikacji, wspólne środowisko
-deweloperskie oparte na Docker Compose oraz konfigurację
-ciągłej integracji z wykorzystaniem GitHub Actions.
+W ramach M01 i M02 przygotowano strukturę monorepo, środowisko
+Docker Compose, proces CI (GitHub Actions), komunikację
+frontend–backend–Python oraz pełny fundament bezpieczeństwa i kont
+użytkowników: model danych (`users`, `user_profiles`, `auth_sessions`,
+`auth_refresh_tokens`, TOTP), uwierzytelnianie JWT z rotacją refresh
+tokenów, autoryzację opartą o Laravel Policies i Gates, resetowanie
+hasła z Mailpit, TOTP z kodami odzyskiwania, dokumentację OpenAPI 3.1.0,
+Application Shell z systemem motywów, integrację frontendową oraz
+zarządzanie profilem i preferencjami żywieniowymi.
 
-Ustanowiono komunikację pomiędzy frontendem a backendem (format
-odpowiedzi API, CORS, wspólny klient HTTP), komunikację backendu
-z usługą Python (`PythonServiceClient`) oraz przetwarzanie zadań
-asynchronicznych przez kolejkę Laravel (`POST /api/tasks`,
-`GET /api/tasks/{id}`, ponowienia i backoff) wraz z demonstracją we
-frontendzie — szczegóły w
-[docs/service-communication.md](docs/service-communication.md).
+Wyniki końcowej weryfikacji M02 opisuje
+[raport weryfikacji Core & Security](docs/core-security-verification.md).
 
-Przedstawione funkcjonalności biznesowe oraz inteligentne
-mechanizmy aplikacji opisują docelowe założenia projektu
-i będą implementowane w ramach kolejnych kamieni milowych.
+Pozostałe funkcjonalności biznesowe (książka kucharska, planowanie
+posiłków, wirtualna spiżarnia oraz inteligentne mechanizmy) będą
+implementowane w kolejnych kamieniach milowych.

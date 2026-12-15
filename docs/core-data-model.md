@@ -70,8 +70,7 @@ Sesje i wyzwania zapisują wartość `auth_version` z chwili utworzenia, a backe
 przy każdym chronionym żądaniu porównuje ją z aktualną wartością w bazie.
 Uzupełnia to kontrolę indywidualnych sesji (`auth_sessions`).
 
-W #22 pole tylko istnieje i jest chronione; logikę inkrementacji i porównania
-wdrażają #23, #25 i #26.
+Logikę inkrementacji i porównania wdrożono w #23, #25 i #26.
 
 ### Ochrona przed mass assignment i serializacją
 
@@ -81,7 +80,7 @@ wdrażają #23, #25 i #26.
 - `#[Hidden(['password', 'remember_token', 'auth_version'])]` — pola poufne
   nie trafiają do `toArray()` / `toJson()`. `auth_version` jest wewnętrznym
   licznikiem i nigdy nie jest zwracany klientowi.
-- `password` ma cast `hashed`. Wybór algorytmu (Argon2id) należy do #23.
+- `password` ma cast `hashed`. Algorytm hashowania (Argon2id) wdrożono w #23.
 
 ### Normalizacja adresów e-mail
 
@@ -107,7 +106,7 @@ znaków spoza ASCII.
   PostgreSQL — projekt nie wprowadza własnych funkcji, procedur ani triggerów.
 - **Adres spoza obsługiwanego formatu** (np. `Jörg@x.pl`) jest po stronie
   modelu normalizowany (`jörg@x.pl`), a następnie odrzucany przez bazę
-  (SQLSTATE `23514`). Warstwa walidacji w #23 powinna zwracać
+  (SQLSTATE `23514`). Warstwa walidacji (#23) zwraca
   `422 validation_failed` zanim zapis dotrze do bazy.
 - **Migracja istniejących danych:** przed jakąkolwiek zmianą migracja
   normalizuje adresy w PHP i sprawdza (1) kolizje (np. `Ala@x.pl` i
@@ -148,7 +147,7 @@ Relacja 1:1 z użytkownikiem. Model: `App\Models\UserProfile`
   (`INSERT … SELECT … ON CONFLICT DO NOTHING` — idempotentnie, bez
   nadpisywania istniejących profili).
 - Profil **nie** jest tworzony automatycznie przez observer. W #23
-  rejestracja użytkownika i utworzenie profilu odbędą się w jednej transakcji.
+  rejestracja użytkownika i utworzenie profilu odbywają się w jednej transakcji.
 - **Wykorzystanie w #30:** endpointy `GET /api/profile` i
   `PATCH /api/profile` korzystają z istniejącej tabeli `user_profiles`
   bez dodatkowych migracji. Warstwa walidacji (`UpdateProfileRequest`)
@@ -192,6 +191,7 @@ erDiagram
     users ||--o| user_profiles : "1:1 (CASCADE)"
     users ||--o{ auth_sessions : "1:N (CASCADE)"
     auth_sessions ||--o{ auth_refresh_tokens : "1:N (CASCADE)"
+    users |o--o{ task_runs : "0..1:N (CASCADE, nullable user_id)"
     users ||--o| user_two_factors : "1:0..1 (CASCADE)"
     users ||--o{ two_factor_recovery_codes : "1:N (CASCADE)"
     users ||--o{ auth_challenges : "1:N (CASCADE)"
@@ -413,7 +413,7 @@ erDiagram
     users ||--o| user_profiles : "zaimplementowane (#22)"
     users ||--o{ auth_sessions : "zaimplementowane (#23)"
     auth_sessions ||--o{ auth_refresh_tokens : "zaimplementowane (#23)"
-    users ||--o{ task_runs : "zaimplementowane (#24, nullable user_id)"
+    users |o--o{ task_runs : "zaimplementowane (#24, nullable user_id)"
     users ||--o| user_two_factors : "zaimplementowane (#26)"
     users ||--o{ two_factor_recovery_codes : "zaimplementowane (#26)"
     users ||--o{ auth_challenges : "zaimplementowane (#26)"
@@ -476,6 +476,25 @@ erDiagram
         timestamptz consumed_at
     }
 ```
+
+### Integralność sesji i refresh tokenów (#23)
+
+Tabela `auth_sessions` posiada klucz obcy `user_id` do `users.id`
+(`ON DELETE CASCADE`) oraz indeksy `auth_sessions_user_id_index` i
+`auth_sessions_expires_at_index`. Ograniczenia CHECK:
+
+- `auth_sessions_auth_version_check`: `auth_version >= 0`.
+- `auth_sessions_expiration_check`: `expires_at > created_at`.
+- `auth_sessions_last_refreshed_at_check`: `last_refreshed_at IS NULL OR last_refreshed_at >= created_at`.
+- `auth_sessions_revocation_check`: `revoked_at` i `revocation_reason` są
+  jednocześnie NULL albo oba mają wartość, a `revoked_at >= created_at`.
+
+Tabela `auth_refresh_tokens` posiada klucz obcy `session_id` do
+`auth_sessions.id` (`ON DELETE CASCADE`), indeks `auth_refresh_tokens_session_id_index`
+i unikalny `token_hash`. Ograniczenia CHECK:
+
+- `auth_refresh_tokens_hash_check`: `token_hash` zawiera dokładnie 64 małe znaki szesnastkowe (`COLLATE "C"`).
+- `auth_refresh_tokens_used_at_check`: `used_at IS NULL OR used_at >= created_at`.
 
 W #23 zaimplementowano częściowy indeks unikalny
 `auth_refresh_tokens_one_unused_per_session`, gwarantujący maksymalnie

@@ -113,9 +113,11 @@ docker compose exec backend php artisan migrate
 docker compose exec backend php artisan migrate:status
 ```
 
-Schemat tabel użytkownika (`users`, `user_profiles`), ograniczenia
-integralności, diagram ERD oraz podział migracji na kolejne Issues
-opisuje [core-data-model.md](core-data-model.md). Migracje dodające
+Schemat danych M02 obejmuje `users`, `user_profiles`, `auth_sessions`,
+`auth_refresh_tokens`, `task_runs`, `password_reset_tokens`,
+`user_two_factors`, `two_factor_recovery_codes` oraz `auth_challenges`.
+Ograniczenia integralności, diagramy ERD oraz podział migracji na kolejne
+Issues opisuje [core-data-model.md](core-data-model.md). Migracje dodające
 `role`, `auth_version` i normalizację adresów e-mail przerywają się
 bez zmian w bazie, jeżeli istnieją konta o kolidujących adresach —
 takie konta należy rozwiązać ręcznie.

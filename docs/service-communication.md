@@ -99,12 +99,13 @@ z konfiguracją `backend/config/cors.php`:
 - brak wildcardu originów,
 - niepoprawny `FRONTEND_URL` skutkuje pustą listą zaufanych originów.
 
-Endpointy logowania, odnowienia sesji i wylogowania dodatkowo
-weryfikują `Origin`, `Content-Type: application/json` oraz
-`X-MealMind-CSRF: 1`.
+Endpointy logowania, weryfikacji 2FA (`POST /api/auth/2fa/verify`),
+odnowienia sesji i wylogowania dodatkowo weryfikują `Origin`,
+`Content-Type: application/json` oraz `X-MealMind-CSRF: 1`.
 
-Integracja klienta HTTP z access JWT, refresh cookie i koordynacją
-odnowień pozostaje w zakresie #29.
+Integrację klienta HTTP z access JWT, refresh cookie oraz koordynacją
+odnowień między kartami (zaimplementowaną w #29) opisuje
+[frontend/README.md](../frontend/README.md#komunikacja-z-backendem).
 
 ### Zaobserwowane zachowanie middleware CORS
 
@@ -141,16 +142,19 @@ oparty o natywne `fetch`, bez dodatkowych bibliotek HTTP.
   anulować żądanie niezależnie od timeoutu. Sygnał już anulowany
   przed startem żądania jest wykrywany synchronicznie na wejściu do
   funkcji — żądanie w ogóle nie jest wysyłane,
-- brak automatycznego ponawiania żądań — w szczególności `POST`
-  nigdy nie jest ponawiany automatycznie,
-- klasyfikacja wyniku na pięć rodzajów błędów:
+- brak automatycznego ponawiania dla błędów sieciowych i timeoutów;
+  dla żądań chronionych (`auth: 'bearer'`) obsługiwane jest wyłącznie
+  pojedyncze, kontrolowane ponowienie po odświeżeniu access JWT
+  w odpowiedzi na wybrane błędy uwierzytelnienia HTTP 401, w obrębie
+  tej samej generacji sesji (`sessionEpoch`),
+- klasyfikacja wyniku na sześć rodzajów błędów:
   - `network_error` — żądanie nie dotarło do serwera,
   - `request_timeout` — przekroczono limit czasu (obejmujący też
     odczyt treści odpowiedzi),
   - `request_aborted` — żądanie zostało anulowane przez
-    wywołującego (zewnętrzny `signal`), odróżniane od timeoutu i
-    błędu sieciowego; przyda się przy pollingu statusu zadań
-    w kolejnym PR-ze,
+    wywołującego (zewnętrzny `signal`) lub odrzucone po zmianie
+    generacji sesji (`sessionEpoch`), odróżniane od timeoutu i
+    błędu sieciowego,
   - `invalid_response` — odpowiedź serwera nie pasuje do
     oczekiwanej koperty (`data`/`error`) **lub** pole `data` nie
     przechodzi walidacji kształtu właściwej dla danego wywołania
@@ -158,7 +162,10 @@ oparty o natywne `fetch`, bez dodatkowych bibliotek HTTP.
     zwracającego `StatusPayload`) — sama obecność klucza `data`
     nie jest traktowana jako wystarczający dowód poprawności,
   - `api_error` — serwer zwrócił poprawnie sformatowaną kopertę
-    błędu zgodną z kontraktem opisanym wyżej.
+    błędu zgodną z kontraktem opisanym wyżej,
+  - `auth_coordination_error` — brak lub błąd mechanizmu koordynacji
+    odnawiania sesji między kartami (Web Locks API w trybie
+    fail-closed).
 
 Walidacja kształtu `data` jest opcjonalna i podawana per wywołanie
 (parametr `validateData`) — np. `getStatus()` używa predykatu
@@ -342,21 +349,22 @@ absolutnym `setTimeout` zaplanowanym raz na początku pollingu — obejmuje
 więc również aktualnie wykonywane żądanie HTTP, nie tylko odstępy między
 odpytaniami; po jego upływie trwające żądanie jest przerywane przez
 `AbortController`. Polling zawsze zatrzymuje się przy odmontowaniu
-komponentu, nowym zadaniu lub stanie końcowym. Formularz na stronie
-głównej (`src/views/HomeView.tsx`, sekcja „Zadanie asynchroniczne
-(demo)”) blokuje ponowne wysłanie w trakcie trwania zadania, pokazuje
-wynik lub bezpieczny komunikat błędu, a przycisk „Przerwij oczekiwanie”
-tylko przerywa polling po stronie frontendu (nie anuluje samego zadania
-w backendzie, które może zostać dokończone przez `queue-worker`).
+komponentu, nowym zadaniu, zmianie generacji sesji (`sessionEpoch`) lub
+stanie końcowym. Formularz na stronie głównej (`src/views/HomeView.tsx`,
+sekcja „Zadanie asynchroniczne (demo)”) blokuje ponowne wysłanie w trakcie
+trwania zadania, pokazuje wynik lub bezpieczny komunikat błędu, a przycisk
+„Przerwij oczekiwanie” tylko przerywa polling po stronie frontendu (nie
+anuluje samego zadania w backendzie, które może zostać dokończone przez
+`queue-worker`).
 
 ## Ograniczenia lokalnej implementacji (demo)
 
 - Trasy `POST /api/tasks`/`GET /api/tasks/{id}` wymagają uwierzytelnienia
   Bearer JWT i kontroli własności (#24); UUID nie jest mechanizmem
-  autoryzacji. Frontend (`frontend/src/hooks/useTaskPolling.ts`) nie wysyła
-  jeszcze nagłówka `Authorization` — demonstracja zadań w UI otrzymuje
-  `401` do czasu integracji z uwierzytelnianiem (#29). Polling co ok. 1 s
-  zbliża się też do limitu 60 żądań na minutę dla `GET /api/tasks/{id}`.
+  autoryzacji. Od #29 frontend wysyła nagłówek
+  `Authorization: Bearer` dla zalogowanego użytkownika. Polling co ok. 1 s
+  zbliża się jednak do limitu 60 żądań na minutę dla `GET /api/tasks/{id}`,
+  więc długo trwające zadanie może wyczerpać limit.
 - Brak endpointu ręcznego retry/cancel; nowe żądanie `POST /api/tasks`
   zawsze tworzy nowe zadanie z nowym UUID.
 - Testy PHPUnit weryfikują zachowanie joba i klasyfikację błędów przez
