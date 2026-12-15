@@ -16,6 +16,9 @@ bezpieczeństwa dla M02 (Core & Security). Model danych opisuje
 > wiadomości e-mail, Mailpit oraz atomowe unieważnianie poświadczeń.
 > Issue #26 wprowadziło drugi składnik uwierzytelniania TOTP, challenge
 > drugiego etapu logowania oraz kody odzyskiwania.
+> Issue #27 wprowadziło dokumentację OpenAPI 3.1.0 oraz Swagger UI.
+> Issue #28 i #29 wprowadziły Application Shell, system motywów oraz
+> pełną integrację uwierzytelniania, sesji, resetu hasła i TOTP we frontendzie.
 > Issue #30 wprowadziło endpointy profilu użytkownika (`GET /api/profile`,
 > `PATCH /api/profile`), walidację domenową preferencji żywieniowych oraz
 > widok `/profile` w aplikacji frontendowej.
@@ -52,8 +55,8 @@ bezpieczeństwa dla M02 (Core & Security). Model danych opisuje
 | #30 | Konrad | User Profile & Preferences (w tym walidacja domenowa i endpointy profilu) |
 | #31 | Wszyscy | Końcowa weryfikacja M02 |
 
-Biblioteki: JWT — `lcobucci/jwt` (#23), TOTP — `spomky-labs/otphp` (#26).
-Biblioteka OpenAPI zostanie wybrana w #27.
+Biblioteki: JWT — `lcobucci/jwt` (#23), TOTP — `spomky-labs/otphp` (#26),
+OpenAPI — `L5-Swagger` / `swagger-php` (#27).
 Nie wprowadzamy płatnych usług ani zależności.
 
 ## Uwierzytelnianie JWT i sesje (#23)
@@ -1101,10 +1104,10 @@ kodu.
     (żądanie bez CSRF dostaje `403`, nie zużywa limitu).
   - Niezależnie od limitera challenge przyjmuje najwyżej 5 błędnych prób
     (`auth_challenges.attempts`).
-- **Znane ryzyko (do uzgodnienia z frontendem, #29):** demonstracyjny polling
-  `useTaskPolling.ts` odpytuje `GET /api/tasks/{id}` co ok. 1 s, a limit
-  dla tego endpointu wynosi 60 / minutę na użytkownika, więc długo trwające
-  zadanie może wyczerpać limit.
+- **Znane ograniczenie:** demonstracyjny polling `useTaskPolling.ts`
+  odpytuje `GET /api/tasks/{id}` co ok. 1 s, a limit dla tego endpointu
+  wynosi 60 / minutę na użytkownika, więc długo trwające zadanie może
+  wyczerpać limit.
 
 | Grupa | Endpointy | Klucz limitu | Limit początkowy |
 | --- | --- | --- | --- |

@@ -27,7 +27,8 @@ w `frontend/src/index.css`:
    `prefers-reduced-motion`.
 3. `components.css` — style współdzielonych komponentów UI (`ui-*`).
 4. `layout.css` — style Application Shell (`app-*`) oraz przełącznika motywu.
-5. `views.css` — style układu konkretnych widoków (`home-view`, `not-found-view`).
+5. `views.css` — style układu konkretnych widoków (`home-view`, `not-found-view`,
+   widoki uwierzytelniania, TOTP oraz `profile-view`).
 
 ## 3. Paleta kolorów i design tokens
 
@@ -104,31 +105,32 @@ Wszystkie kolory definiowane są semantycznie w `frontend/src/styles/tokens.css`
 | --- | --- | --- |
 | Telefon kompaktowy (baza) | `320 px+` | Jedna kolumna, kompaktowy nagłówek, ikonowy przełącznik motywu, rozwijana nawigacja mobilna |
 | Telefon standardowy | `23.4375rem` (`375 px`) | Standardowe odstępy i rozmiary przycisków w nagłówku |
-| Tablet (`md`) | `48rem` (`768 px`) | Nawigacja pozioma w nagłówku, pełne etykiety przełącznika motywu, większe marginesy, automatyczne zamknięcie menu mobilnego |
-| Laptop (`lg`) | `64rem` (`1024 px`) | Wielokolumnowa siatka kart na stronie głównej |
+| Tablet (`md`) | `48rem` (`768 px`) | Nawigacja pozioma w nagłówku, kompaktowy (ikonowy) przełącznik motywu, większe marginesy, automatyczne zamknięcie menu mobilnego |
+| Laptop (`lg`) | `64rem` (`1024 px`) | Pełne etykiety przełącznika motywu, widoczna nazwa użytkownika w nagłówku, wielokolumnowa siatka kart |
 | Desktop (`xl`) | `80rem` (`1280 px`) | Maksymalna szerokość kontenera wyśrodkowana w oknie |
 
 ## 6. Struktura layoutów i routingu
 
-Application Shell opiera się na React Router (`Outlet`) i trzech elementach:
+Application Shell opiera się na React Router (`Outlet`) i następujących elementach:
 
 - `frontend/src/components/AppLayout.tsx` — wspólny szkielet aplikacji zawierający
   skip-link (`Przejdź do głównej treści`), przyklejony nagłówek, logo, nawigację
   desktopową i mobilną, `ThemeSwitcher`, obszar `<main id="main-content">` oraz
   stopkę.
-- `frontend/src/layouts/PublicLayout.tsx` — layout dla widoków publicznych;
-  obsługuje wariant `contentWidth="default"` oraz `contentWidth="narrow"`
-  (gotowy pod ekrany uwierzytelniania w #29).
-- `frontend/src/layouts/ProtectedLayout.tsx` — strukturalny layout zarezerwowany
-  dla przyszłych widoków chronionych. Na etapie #28 nie implementuje autoryzacji
-  ani route guardów — integracja z mechanizmem sesji nastąpi w #29.
+- `frontend/src/layouts/PublicLayout.tsx` — layout dla widoków publicznych
+  i ekranów uwierzytelniania (`contentWidth="default"` oraz
+  `contentWidth="narrow"`), zintegrowany z `AuthProvider` i kontrolkami
+  tożsamości (`AuthHeaderControls`).
+- `frontend/src/layouts/ProtectedLayout.tsx` — layout dla widoków chronionych
+  (m.in. `/profile`, `/security/2fa`, `/admin`), współpracujący ze strażnikami
+  tras z `src/auth/RouteGuards.tsx` (`RequireAuth`, `RequireAdmin`) i nawigacją
+  dostosowaną do stanu sesji oraz roli użytkownika.
 - `frontend/src/layouts/navigation.ts` — centralna konfiguracja pozycji nawigacji
-  (`PUBLIC_NAV_ITEMS`, `PROTECTED_NAV_ITEMS`).
+  (`PUBLIC_NAV_ITEMS`, `GUEST_NAV_ITEMS`, `PROTECTED_NAV_ITEMS`,
+  `ADMIN_NAV_ITEMS`).
 
 Routing w `frontend/src/App.tsx` umożliwia równoległe podłączanie kolejnych grup
-tras (`PublicLayout` z `contentWidth="narrow"` dla ekranów logowania/rejestracji
-oraz `ProtectedLayout` dla modułów wymagających logowania) bez modyfikacji
-szkieletu aplikacji.
+tras (`PublicLayout` oraz `ProtectedLayout`) bez modyfikacji szkieletu aplikacji.
 
 ## 7. System motywów
 
@@ -279,7 +281,7 @@ import { useTheme } from '../theme/useTheme';
 const { preference, resolvedTheme, setPreference } = useTheme();
 ```
 
-## 10. Zasady tworzenia kolejnych widoków (m.in. #29 i #30)
+## 10. Zasady tworzenia kolejnych widoków
 
 1. Nowe widoki umieszczaj w `frontend/src/views/` i podpinaj w `App.tsx` pod
    `PublicLayout` (dla tras publicznych / uwierzytelniania z `contentWidth="narrow"`)
