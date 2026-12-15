@@ -6,7 +6,7 @@
 - **Zweryfikowany commit `main`:** `c4f6c8bbb0ca989bff9814aed9fc76f94551ae5d` (po PR #40).
 - **Uczestnicy:** Filip Lisowski, Konrad Fugiel, Oliwier Hędrzak.
 - **CI:** [Workflow Run #49165618129](https://github.com/vLisek/MealMind/actions/runs/49165618129).
-- **Aktualizacja bezpieczeństwa:** [PR #41](https://github.com/vLisek/MealMind/pull/41), commit `6ab4ec713909d857656a9f7438ba064b92c8db96`.
+- **Aktualizacja bezpieczeństwa:** [PR #41](https://github.com/vLisek/MealMind/pull/41), zmergowany do `main`, commit `bf6a0b7ad0576be313c9ef2c9b319055e93c751d`.
 
 ## Środowiska uczestników
 
@@ -72,4 +72,4 @@ Znane ograniczenia nieblokujące: demonstracyjny polling może wyczerpać wspól
 
 Podzadania #22–#30 zakończono. Weryfikacja funkcjonalna, integracyjna oraz audyty zależności zakończyły się pomyślnie, z poprawką bezpieczeństwa zweryfikowaną w PR #41.
 
-**Status końcowy: oczekuje na integrację.** Zamknięcie #31, nadrzędnego #21 i milestone'u M02 nastąpi po zmergowaniu PR #41, potwierdzeniu zielonego CI na `main` oraz zatwierdzeniu i zmergowaniu końcowego PR-u dokumentacyjnego. Dopiero wtedy można formalnie potwierdzić gotowość do M03 — Recipes & Data.
+**Status końcowy: PASS.** Weryfikacja M02 zakończyła się pomyślnie. Poprawkę bezpieczeństwa #41 zmergowano, wszystkie wymagane kontrole CI zakończyły się sukcesem. Projekt jest gotowy do rozpoczęcia M03 — Recipes & Data.
