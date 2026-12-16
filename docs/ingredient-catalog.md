@@ -2,8 +2,9 @@
 
 > **Status: wersja robocza.** Zaimplementowane są: normalizacja nazw, walidacja
 > wartości liczbowych, kompletność, wyszukiwanie dokładnych kandydatów i import
-> USDA i REST API (odczyt i zapis). Dokumentacja OpenAPI i panel
-> administracyjny jeszcze nie istnieją. Model danych:
+> USDA, REST API (odczyt i zapis) i jego dokumentacja OpenAPI
+> ([openapi.md](openapi.md)). Panel administracyjny jeszcze nie istnieje.
+> Model danych:
 > [recipes-data-model.md](recipes-data-model.md).
 
 ## 1. Źródło danych
