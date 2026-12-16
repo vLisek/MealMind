@@ -131,4 +131,20 @@ class User extends Authenticatable
     {
         return $this->hasMany(Recipe::class);
     }
+
+    /**
+     * @return HasMany<RecipeRating, $this>
+     */
+    public function recipeRatings(): HasMany
+    {
+        return $this->hasMany(RecipeRating::class);
+    }
+
+    /**
+     * @return HasMany<RecipeComment, $this>
+     */
+    public function recipeComments(): HasMany
+    {
+        return $this->hasMany(RecipeComment::class);
+    }
 }

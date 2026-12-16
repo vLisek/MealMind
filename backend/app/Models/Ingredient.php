@@ -76,4 +76,12 @@ class Ingredient extends Model
     {
         return $this->hasMany(RecipeIngredient::class);
     }
+
+    /**
+     * @return HasMany<IngredientDietaryProperty, $this>
+     */
+    public function dietaryProperties(): HasMany
+    {
+        return $this->hasMany(IngredientDietaryProperty::class);
+    }
 }

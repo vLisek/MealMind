@@ -117,4 +117,20 @@ class Recipe extends Model
     {
         return $this->hasMany(self::class, 'source_recipe_id');
     }
+
+    /**
+     * @return HasMany<RecipeRating, $this>
+     */
+    public function ratings(): HasMany
+    {
+        return $this->hasMany(RecipeRating::class);
+    }
+
+    /**
+     * @return HasMany<RecipeComment, $this>
+     */
+    public function comments(): HasMany
+    {
+        return $this->hasMany(RecipeComment::class);
+    }
 }
