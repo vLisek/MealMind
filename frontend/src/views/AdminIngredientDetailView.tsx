@@ -11,6 +11,7 @@ import {
 } from '../ingredients/format';
 import { LoadedIngredient } from '../ingredients/LoadedIngredient';
 import { readRouteState } from '../ingredients/routeState';
+import { useScrollToTop } from '../ingredients/useScrollToTop';
 import type { AdminIngredientDetail } from '../types/api';
 
 const LOCALE_LABELS = { pl: 'polski', en: 'angielski' } as const;
@@ -104,6 +105,7 @@ function Details({ data }: { data: AdminIngredientDetail }) {
 }
 
 export function AdminIngredientDetailView() {
+  useScrollToTop();
   const location = useLocation();
   const navigate = useNavigate();
   const { listSearch, notice } = readRouteState(location.state);

@@ -4,9 +4,11 @@ import { emptyFormValues, formValuesFrom } from '../ingredients/form';
 import { IngredientForm } from '../ingredients/IngredientForm';
 import { LoadedIngredient } from '../ingredients/LoadedIngredient';
 import { readRouteState } from '../ingredients/routeState';
+import { useScrollToTop } from '../ingredients/useScrollToTop';
 import { createIngredient, updateIngredient } from '../services/ingredientsApi';
 
 export function AdminIngredientCreateView() {
+  useScrollToTop();
   const navigate = useNavigate();
   const { listSearch } = readRouteState(useLocation().state);
 
@@ -41,6 +43,7 @@ export function AdminIngredientCreateView() {
 }
 
 export function AdminIngredientEditView() {
+  useScrollToTop();
   const navigate = useNavigate();
   const { listSearch } = readRouteState(useLocation().state);
 

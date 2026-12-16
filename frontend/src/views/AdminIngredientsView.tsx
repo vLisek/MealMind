@@ -19,6 +19,7 @@ import {
   readListQuery,
 } from '../ingredients/listParams';
 import { readRouteState } from '../ingredients/routeState';
+import { useScrollToTop } from '../ingredients/useScrollToTop';
 import { listAdminIngredients } from '../services/ingredientsApi';
 import type { AdminIngredientListQuery, IngredientListPayload } from '../types/api';
 
@@ -102,6 +103,7 @@ function ResultList({ data, search }: { data: IngredientListPayload; search: str
 }
 
 export function AdminIngredientsView() {
+  useScrollToTop();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const query = readListQuery(searchParams);
