@@ -275,7 +275,7 @@ class DietaryPropertiesReviewsAndDeletionTest extends TestCase
         $source = IngredientSource::factory()->for($standaloneIngredient)->create();
         IngredientAlias::factory()->for($standaloneIngredient)->create();
         IngredientNutrition::factory()->fromSource($source)->create();
-        IngredientUnitConversion::factory()->for($standaloneIngredient)->for($gram)->create();
+        IngredientUnitConversion::factory()->for($standaloneIngredient)->create();
         $property = DietaryProperty::factory()->create(['type' => DietaryPropertyType::Allergen]);
         IngredientDietaryProperty::factory()->for($standaloneIngredient)->for($property)->create();
 
