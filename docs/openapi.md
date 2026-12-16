@@ -42,6 +42,7 @@ backend/
 │       ├── Api.php
 │       ├── Endpoints/
 │       │   ├── AuthEndpoints.php
+│       │   ├── IngredientEndpoints.php
 │       │   ├── PasswordResetEndpoints.php
 │       │   ├── ProfileEndpoints.php
 │       │   ├── SystemEndpoints.php
@@ -50,13 +51,16 @@ backend/
 │       ├── Headers/
 │       │   └── CommonHeaders.php
 │       ├── Parameters/
-│       │   └── AuthParameters.php
+│       │   ├── AuthParameters.php
+│       │   └── IngredientParameters.php
 │       ├── Responses/
 │       │   ├── CommonResponses.php
+│       │   ├── IngredientResponses.php
 │       │   └── TwoFactorResponses.php
 │       └── Schemas/
 │           ├── AuthSchemas.php
 │           ├── ErrorSchemas.php
+│           ├── IngredientSchemas.php
 │           ├── PasswordResetSchemas.php
 │           ├── ProfileSchemas.php
 │           ├── TaskSchemas.php
@@ -197,8 +201,8 @@ zasad kontroli dostępu.
 
 ## Zakres dokumentacji
 
-Dokumentacja obejmuje 18 operacji API dostarczonych w ramach M01 i M02
-(16 z #27 oraz 2 operacje profilu z #30).
+Dokumentacja obejmuje 25 operacji API: 18 z M01 i M02 (16 z #27 oraz
+2 operacje profilu z #30) i 7 operacji katalogu produktów z #45.
 
 | Metoda | Endpoint | Uwierzytelnianie |
 | --- | --- | --- |
@@ -220,6 +224,13 @@ Dokumentacja obejmuje 18 operacji API dostarczonych w ramach M01 i M02
 | POST | `/auth/2fa/verify` | Challenge token, drugi składnik, CSRF |
 | GET | `/profile` | Bearer JWT |
 | PATCH | `/profile` | Bearer JWT |
+| GET | `/ingredients` | Bearer JWT |
+| GET | `/ingredients/{ingredient}` | Bearer JWT |
+| GET | `/admin/ingredients` | Bearer JWT, administrator |
+| GET | `/admin/ingredients/{ingredient}` | Bearer JWT, administrator |
+| POST | `/admin/ingredients` | Bearer JWT, administrator |
+| PATCH | `/admin/ingredients/{ingredient}` | Bearer JWT, administrator |
+| DELETE | `/admin/ingredients/{ingredient}` | Bearer JWT, administrator |
 
 Wszystkie ścieżki są względne wobec adresu bazowego API:
 

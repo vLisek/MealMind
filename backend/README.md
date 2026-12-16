@@ -46,7 +46,12 @@ Zaimplementowano zarządzanie profilem użytkownika i preferencjami
 walidację domenową z odrzucaniem nieznanych i niedozwolonych pól,
 transakcyjną aktualizację nazwy i profilu oraz dokumentację OpenAPI.
 
-Funkcjonalności biznesowe pozostają w zakresie kolejnych zadań.
+Zaimplementowano centralny katalog produktów (#45): API odczytu dla
+zalogowanych, zarządzanie dla administratora oraz komendę
+`php artisan ingredients:import-usda`. Kontrakt i sposób importu opisuje
+[docs/ingredient-catalog.md](../docs/ingredient-catalog.md).
+
+Pozostałe funkcjonalności biznesowe należą do kolejnych zadań.
 
 ## Wymagania
 

@@ -3,8 +3,10 @@
 namespace App\Providers;
 
 use App\Exceptions\Auth\InvalidAccessToken;
+use App\Models\Ingredient;
 use App\Models\TaskRun;
 use App\Models\User;
+use App\Policies\IngredientPolicy;
 use App\Policies\TaskRunPolicy;
 use App\Services\Auth\AuthRateLimits;
 use App\Services\Auth\AuthSessionService;
@@ -34,6 +36,7 @@ class AppServiceProvider extends ServiceProvider
         // intentionally NO Gate::before(): administrators get no blanket
         // bypass, every administrative ability is a named Gate below.
         Gate::policy(TaskRun::class, TaskRunPolicy::class);
+        Gate::policy(Ingredient::class, IngredientPolicy::class);
 
         Gate::define(
             'access-admin',

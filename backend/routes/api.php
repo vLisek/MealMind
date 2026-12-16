@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\IngredientController as AdminIngredientController;
 use App\Http\Controllers\Auth\ForgotPasswordController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\MeController;
@@ -7,6 +8,7 @@ use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\Auth\ResetPasswordController;
 use App\Http\Controllers\Auth\SessionController;
 use App\Http\Controllers\Auth\TwoFactorController;
+use App\Http\Controllers\IngredientController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\TaskController;
 use App\Http\Middleware\AuthenticateJwt;
@@ -56,6 +58,26 @@ Route::patch('/profile', [ProfileController::class, 'update'])
         AuthenticateJwt::class,
         ThrottleAuthRequests::class.':authenticated-api',
     ]);
+
+// Central ingredient catalog (#45). The digit limit keeps any other value a
+// plain 404 instead of an invalid bigint query.
+Route::middleware([
+    AuthenticateJwt::class,
+    ThrottleAuthRequests::class.':authenticated-api',
+])->group(function () {
+    Route::get('/ingredients', [IngredientController::class, 'index']);
+    Route::get('/ingredients/{ingredient}', [IngredientController::class, 'show'])
+        ->where('ingredient', '[1-9][0-9]{0,17}');
+
+    Route::get('/admin/ingredients', [AdminIngredientController::class, 'adminIndex']);
+    Route::get('/admin/ingredients/{ingredient}', [AdminIngredientController::class, 'adminShow'])
+        ->where('ingredient', '[1-9][0-9]{0,17}');
+    Route::post('/admin/ingredients', [AdminIngredientController::class, 'store']);
+    Route::patch('/admin/ingredients/{ingredient}', [AdminIngredientController::class, 'update'])
+        ->where('ingredient', '[1-9][0-9]{0,17}');
+    Route::delete('/admin/ingredients/{ingredient}', [AdminIngredientController::class, 'destroy'])
+        ->where('ingredient', '[1-9][0-9]{0,17}');
+});
 
 Route::prefix('auth')->group(function () {
     Route::post('/register', RegisterController::class)

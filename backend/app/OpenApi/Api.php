@@ -37,6 +37,14 @@ use OpenApi\Spec as OA;
     name: 'Profile',
     description: 'Zarządzanie profilem użytkownika oraz preferencjami i celami żywieniowymi.'
 )]
+#[OA\Tag(
+    name: 'Ingredients',
+    description: 'Centralny katalog produktów i wartości odżywczych.'
+)]
+#[OA\Tag(
+    name: 'Admin Ingredients',
+    description: 'Zarządzanie katalogiem produktów przez administratora.'
+)]
 #[OA\Security\Scheme\Http(
     component: 'bearerAuth',
     scheme: 'bearer',

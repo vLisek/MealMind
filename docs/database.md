@@ -126,6 +126,8 @@ Schemat tabel modułu przepisów, katalogu produktów, jednostek miary,
 danych żywieniowych, klasyfikacji dietetycznej oraz ocen i komentarzy
 (M03, Issue #44) wraz z diagramem ERD, ograniczeniami integralności
 i zasadami usuwania danych opisuje [recipes-data-model.md](recipes-data-model.md).
+Normalizację nazw, import USDA do katalogu produktów i jego API (#45) opisuje
+[ingredient-catalog.md](ingredient-catalog.md).
 
 Weryfikacja połączenia i informacji o bazie:
 

@@ -28,7 +28,8 @@ w `frontend/src/index.css`:
 3. `components.css` — style współdzielonych komponentów UI (`ui-*`).
 4. `layout.css` — style Application Shell (`app-*`) oraz przełącznika motywu.
 5. `views.css` — style układu konkretnych widoków (`home-view`, `not-found-view`,
-   widoki uwierzytelniania, TOTP oraz `profile-view`).
+   widoki uwierzytelniania, TOTP, `profile-view` oraz katalog produktów
+   `catalog-*`).
 
 ## 3. Paleta kolorów i design tokens
 

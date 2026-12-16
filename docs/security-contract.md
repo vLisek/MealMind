@@ -286,8 +286,11 @@ funkcji, której istnienie nie jest tajne (np. Gate `access-admin`).
   → `404`, także dla administratora); `create` — każdy uwierzytelniony
   użytkownik.
 - Gate `access-admin` (`User::isAdmin()`): jedyna jawnie zdefiniowana
-  zdolność administracyjna. Żaden endpoint jej jeszcze nie używa —
-  #24 dostarcza mechanizm, a nie funkcje administracyjne.
+  zdolność administracyjna. Używają jej endpointy
+  `/api/admin/ingredients*` (#45) przez `App\Policies\IngredientPolicy`
+  (rejestracja jawna w `AppServiceProvider`). Odczyt aktywnego katalogu
+  wymaga tylko uwierzytelnienia; zwykły użytkownik dostaje na ścieżkach
+  administracyjnych `403 forbidden`.
 - **Brak `Gate::before`.** Administrator nie omija Policies; test sprawdza,
   że nieznana zdolność jest odrzucana także dla niego.
 
