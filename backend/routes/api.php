@@ -72,6 +72,11 @@ Route::middleware([
     Route::get('/admin/ingredients', [AdminIngredientController::class, 'adminIndex']);
     Route::get('/admin/ingredients/{ingredient}', [AdminIngredientController::class, 'adminShow'])
         ->where('ingredient', '[1-9][0-9]{0,17}');
+    Route::post('/admin/ingredients', [AdminIngredientController::class, 'store']);
+    Route::patch('/admin/ingredients/{ingredient}', [AdminIngredientController::class, 'update'])
+        ->where('ingredient', '[1-9][0-9]{0,17}');
+    Route::delete('/admin/ingredients/{ingredient}', [AdminIngredientController::class, 'destroy'])
+        ->where('ingredient', '[1-9][0-9]{0,17}');
 });
 
 Route::prefix('auth')->group(function () {

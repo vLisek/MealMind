@@ -34,6 +34,21 @@ class IngredientPolicy
         return $this->isAdmin($user);
     }
 
+    public function create(User $user): bool
+    {
+        return $this->isAdmin($user);
+    }
+
+    public function update(User $user, Ingredient $ingredient): bool
+    {
+        return $this->isAdmin($user);
+    }
+
+    public function delete(User $user, Ingredient $ingredient): bool
+    {
+        return $this->isAdmin($user);
+    }
+
     private function isAdmin(User $user): bool
     {
         return Gate::forUser($user)->allows('access-admin');

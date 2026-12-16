@@ -2,7 +2,7 @@
 
 > **Status: wersja robocza.** Zaimplementowane są: normalizacja nazw, walidacja
 > wartości liczbowych, kompletność, wyszukiwanie dokładnych kandydatów i import
-> USDA oraz endpointy odczytu (GET). Zapis (POST, PATCH, DELETE) i panel
+> USDA i REST API (odczyt i zapis). Dokumentacja OpenAPI i panel
 > administracyjny jeszcze nie istnieją. Model danych:
 > [recipes-data-model.md](recipes-data-model.md).
 
@@ -201,7 +201,7 @@ pusta nazwa lub dłuższa niż 255 znaków. Brak wartości nie jest błędem.
 
 ## 6. Kontrakt API
 
-Odczyt (GET) jest zaimplementowany, operacje zapisu jeszcze nie. Wszystkie
+Wszystkie
 endpointy wymagają Bearer JWT i korzystają z limitu `authenticated-api`.
 
 | Metoda | Ścieżka | Dostęp |
@@ -270,7 +270,36 @@ Kody: `401` bez tokenu, `403` dla użytkownika na ścieżkach `/api/admin/*`
 Alias może mieć `locale` `pl`, `en` albo `null`. Schemat z #44 dopuszcza jeden
 alias o danej znormalizowanej formie na produkt, niezależnie od `locale`.
 
-### 6.1. Ustalenia dla #46–#52
+### 6.1. Zapis (administrator)
+
+Treść żądania to obiekt JSON (`Content-Type: application/json`). Dozwolone są
+wyłącznie pola z tabeli; inne (np. `id`, `normalized_name`, `origin`,
+`sources`) dają 422.
+
+| Pole | Reguła |
+| --- | --- |
+| `name` | 1–255 znaków, bez znaków sterujących; wymagane przy POST, nie może być `null` |
+| `description` | do 2000 znaków albo `null`; dozwolone tabulatory i nowe linie |
+| `density_g_per_ml` | ciąg dziesiętny większy od zera (do 6 miejsc) albo `null` |
+| `is_active` | `true` lub `false`; domyślnie `true` |
+| `aliases` | do 30 obiektów `{name, locale}`; nazwy różne po normalizacji |
+| `nutrition` | obiekt z czterema opcjonalnymi polami (ciąg albo `null`) lub `null` |
+
+`POST` tworzy produkt ręczny (`201`); bez `nutrition` (lub z `null`) nie
+powstaje rekord żywienia.
+
+`PATCH` (`200`) zmienia tylko przekazane pola. Tablica `aliases` zastępuje cały
+zestaw, `[]` go czyści. Obiekt `nutrition` zmienia przekazane wartości, `{}`
+niczego nie zmienia, a `nutrition: null` zapisuje ręczny rekord z czterema
+`NULL` (ponowny import nie przywróci wartości). Wysłanie tych samych danych nie
+zmienia znaczników czasu ani źródła żywienia.
+
+`DELETE` (`200`, `{"data":{"success":true}}`) usuwa produkt wraz z aliasami,
+źródłami i żywieniem. Produkt użyty w przepisie daje
+`409 ingredient_in_use`; można go zdezaktywować przez
+`PATCH {"is_active": false}`.
+
+### 6.2. Ustalenia dla #46–#52
 
 - Wartości dziesiętne w żądaniach i odpowiedziach to tekst z kropką, w
   precyzji modelu #44. Nadmiarowe miejsca po przecinku w żądaniu: 422. Nie
