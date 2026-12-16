@@ -1,10 +1,12 @@
 import type {
   AdminIngredientDetail,
   AdminIngredientListQuery,
+  ApiActionSuccessPayload,
   Ingredient,
   IngredientAlias,
   IngredientListPayload,
   IngredientNutrition,
+  IngredientPayload,
   IngredientSource,
 } from '../types/api';
 import { apiFetch, type AuthenticatedCallOptions } from './apiClient';
@@ -128,6 +130,43 @@ export function getAdminIngredient(id: number, options?: AuthenticatedCallOption
     method: 'GET',
     auth: 'bearer',
     validateData: isAdminDetail,
+    ...options,
+  });
+}
+
+export function createIngredient(payload: IngredientPayload, options?: AuthenticatedCallOptions) {
+  return apiFetch<AdminIngredientDetail>('/admin/ingredients', {
+    method: 'POST',
+    auth: 'bearer',
+    body: payload,
+    validateData: isAdminDetail,
+    ...options,
+  });
+}
+
+export function updateIngredient(
+  id: number,
+  payload: IngredientPayload,
+  options?: AuthenticatedCallOptions,
+) {
+  return apiFetch<AdminIngredientDetail>(`/admin/ingredients/${id}`, {
+    method: 'PATCH',
+    auth: 'bearer',
+    body: payload,
+    validateData: isAdminDetail,
+    ...options,
+  });
+}
+
+function isDeleted(value: unknown): value is ApiActionSuccessPayload {
+  return isObject(value) && value.success === true;
+}
+
+export function deleteIngredient(id: number, options?: AuthenticatedCallOptions) {
+  return apiFetch<ApiActionSuccessPayload>(`/admin/ingredients/${id}`, {
+    method: 'DELETE',
+    auth: 'bearer',
+    validateData: isDeleted,
     ...options,
   });
 }

@@ -301,6 +301,19 @@ export interface IngredientListPayload {
 
 export type IngredientSort = 'name' | 'created_at' | 'updated_at';
 
+/**
+ * Body of creating and patching a product. An omitted field stays unchanged,
+ * `null` clears it; a passed `aliases` array replaces the whole set.
+ */
+export interface IngredientPayload {
+  name?: string;
+  description?: string | null;
+  density_g_per_ml?: string | null;
+  is_active?: boolean;
+  aliases?: IngredientAlias[];
+  nutrition?: Partial<IngredientNutrition>;
+}
+
 /** Query parameters of `GET /api/admin/ingredients`; omitted ones are not sent. */
 export interface AdminIngredientListQuery {
   q?: string;

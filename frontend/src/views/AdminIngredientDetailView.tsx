@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router';
-import { getApiErrorMessage } from '../auth';
-import { Alert, Card, EmptyState, ErrorState, LoadingState } from '../components/ui';
+import { Link, useLocation, useNavigate } from 'react-router';
+import { Alert, Card } from '../components/ui';
+import { DeleteIngredient } from '../ingredients/DeleteIngredient';
 import {
   NO_DATA,
   NUTRIENTS,
@@ -10,23 +9,11 @@ import {
   formatDateTime,
   formatDecimal,
 } from '../ingredients/format';
-import { getAdminIngredient } from '../services/ingredientsApi';
+import { LoadedIngredient } from '../ingredients/LoadedIngredient';
+import { readRouteState } from '../ingredients/routeState';
 import type { AdminIngredientDetail } from '../types/api';
 
 const LOCALE_LABELS = { pl: 'polski', en: 'angielski' } as const;
-
-type State =
-  | { status: 'loading' }
-  | { status: 'ready'; data: AdminIngredientDetail }
-  | { status: 'missing' }
-  | { status: 'error'; message: string };
-
-/** Only a query string of the list itself is accepted as the way back. */
-function readListSearch(state: unknown): string {
-  const search = (state as { listSearch?: unknown } | null)?.listSearch;
-
-  return typeof search === 'string' && search.startsWith('?') ? search : '';
-}
 
 function Facts({ items }: { items: readonly [string, string][] }) {
   return (
@@ -116,71 +103,45 @@ function Details({ data }: { data: AdminIngredientDetail }) {
   );
 }
 
-function IngredientDetail({ id }: { id: number }) {
-  const [state, setState] = useState<State>({ status: 'loading' });
-  const [retry, setRetry] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    void (async () => {
-      const result = await getAdminIngredient(id, { signal: controller.signal });
-
-      if (controller.signal.aborted) {
-        return;
-      }
-
-      if (result.ok) {
-        setState({ status: 'ready', data: result.data });
-      } else if (result.error.status === 404) {
-        setState({ status: 'missing' });
-      } else if (result.error.kind !== 'request_aborted') {
-        setState({ status: 'error', message: getApiErrorMessage(result.error) });
-      }
-    })();
-
-    return () => controller.abort();
-  }, [id, retry]);
-
-  if (state.status === 'loading') {
-    return <LoadingState title="Ładowanie produktu…" />;
-  }
-
-  if (state.status === 'missing') {
-    return <EmptyState title="Nie znaleziono produktu" />;
-  }
-
-  if (state.status === 'error') {
-    return (
-      <ErrorState
-        title="Nie udało się pobrać produktu"
-        description={state.message}
-        onAction={() => {
-          setState({ status: 'loading' });
-          setRetry((count) => count + 1);
-        }}
-      />
-    );
-  }
-
-  return <Details data={state.data} />;
-}
-
 export function AdminIngredientDetailView() {
-  const { ingredientId = '' } = useParams();
   const location = useLocation();
-  const isValidId = /^[1-9]\d{0,14}$/.test(ingredientId);
+  const navigate = useNavigate();
+  const { listSearch, notice } = readRouteState(location.state);
+  const list = `/admin/ingredients${listSearch}`;
 
   return (
     <div className="catalog-view">
       <p className="catalog-back">
-        <Link to={`/admin/ingredients${readListSearch(location.state)}`}>Wróć do listy</Link>
+        <Link to={list}>Wróć do listy</Link>
       </p>
-      {isValidId ? (
-        <IngredientDetail key={ingredientId} id={Number(ingredientId)} />
-      ) : (
-        <EmptyState title="Nie znaleziono produktu" />
-      )}
+      {notice && <Alert variant="success">{notice}</Alert>}
+      <LoadedIngredient>
+        {(data, replace) => (
+          <>
+            <Details data={data} />
+            <div className="catalog-actions">
+              <Link
+                to={`/admin/ingredients/${data.id}/edit`}
+                state={{ listSearch }}
+                className="ui-button ui-button--primary ui-button--md"
+              >
+                Edytuj produkt
+              </Link>
+            </div>
+            <DeleteIngredient
+              key={data.id}
+              ingredient={data}
+              onDeleted={() =>
+                void navigate(list, {
+                  replace: true,
+                  state: { notice: `Usunięto produkt „${data.name}”.` },
+                })
+              }
+              onDeactivated={replace}
+            />
+          </>
+        )}
+      </LoadedIngredient>
     </div>
   );
 }

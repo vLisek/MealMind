@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import { getApiErrorMessage } from '../auth';
 import {
+  Alert,
   Button,
   Card,
   EmptyState,
@@ -17,6 +18,7 @@ import {
   SORT_OPTIONS,
   readListQuery,
 } from '../ingredients/listParams';
+import { readRouteState } from '../ingredients/routeState';
 import { listAdminIngredients } from '../services/ingredientsApi';
 import type { AdminIngredientListQuery, IngredientListPayload } from '../types/api';
 
@@ -105,6 +107,7 @@ export function AdminIngredientsView() {
   const query = readListQuery(searchParams);
   const queryKey = JSON.stringify(query);
   const urlSearch = query.q ?? '';
+  const { notice } = readRouteState(location.state);
 
   const [text, setText] = useState(urlSearch);
   const [syncedSearch, setSyncedSearch] = useState(urlSearch);
@@ -177,6 +180,16 @@ export function AdminIngredientsView() {
   const data = current?.data ?? null;
   const isFiltered = Boolean(query.q || query.is_active || query.source || query.nutrition_status);
   const page = query.page ?? 1;
+  const lastPage = data?.pagination.last_page ?? 1;
+  // Deleting the only product of the last page leaves an empty one behind.
+  const isPastEnd =
+    data !== null && data.items.length === 0 && data.pagination.total > 0 && page > lastPage;
+
+  useEffect(() => {
+    if (isPastEnd) {
+      updateParams({ page: String(lastPage) }, true);
+    }
+  }, [isPastEnd, lastPage, updateParams]);
 
   function clearFilters() {
     setText('');
@@ -214,7 +227,11 @@ export function AdminIngredientsView() {
       );
     }
 
-    const { last_page: lastPage, total } = data.pagination;
+    if (isPastEnd) {
+      return <LoadingState title="Ładowanie produktów…" />;
+    }
+
+    const { total } = data.pagination;
 
     return (
       <>
@@ -222,21 +239,7 @@ export function AdminIngredientsView() {
           Liczba produktów: {total}
         </p>
 
-        {data.items.length === 0 ? (
-          <EmptyState
-            title="Ta strona jest pusta"
-            action={
-              <Button
-                variant="secondary"
-                onClick={() => updateParams({ page: String(lastPage) }, true)}
-              >
-                Przejdź do ostatniej strony
-              </Button>
-            }
-          />
-        ) : (
-          <ResultList data={data} search={location.search} />
-        )}
+        <ResultList data={data} search={location.search} />
 
         <nav className="catalog-pagination" aria-label="Strony katalogu">
           <Button
@@ -272,6 +275,16 @@ export function AdminIngredientsView() {
         <p className="catalog-back">
           <Link to="/admin">Wróć do strefy administratora</Link>
         </p>
+
+        <div>
+          <Link
+            to="/admin/ingredients/new"
+            state={{ listSearch: location.search }}
+            className="ui-button ui-button--primary ui-button--md"
+          >
+            Dodaj produkt
+          </Link>
+        </div>
 
         <form
           className="catalog-filters"
@@ -320,6 +333,8 @@ export function AdminIngredientsView() {
           />
         </form>
       </Card>
+
+      {notice && <Alert variant="success">{notice}</Alert>}
 
       {renderResults()}
     </div>

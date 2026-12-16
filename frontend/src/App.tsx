@@ -9,6 +9,10 @@ import {
 import { ProtectedLayout, PublicLayout } from './layouts';
 import { ThemeProvider } from './theme/ThemeProvider';
 import { AdminIngredientDetailView } from './views/AdminIngredientDetailView';
+import {
+  AdminIngredientCreateView,
+  AdminIngredientEditView,
+} from './views/AdminIngredientFormView';
 import { AdminIngredientsView } from './views/AdminIngredientsView';
 import { AdminView } from './views/AdminView';
 import { ForgotPasswordView } from './views/ForgotPasswordView';
@@ -49,6 +53,11 @@ export function App() {
               <Route element={<RequireAdmin />}>
                 <Route path="/admin" element={<AdminView />} />
                 <Route path="/admin/ingredients" element={<AdminIngredientsView />} />
+                <Route path="/admin/ingredients/new" element={<AdminIngredientCreateView />} />
+                <Route
+                  path="/admin/ingredients/:ingredientId/edit"
+                  element={<AdminIngredientEditView />}
+                />
                 <Route
                   path="/admin/ingredients/:ingredientId"
                   element={<AdminIngredientDetailView />}
