@@ -358,7 +358,16 @@ Na jednym produkcie (`fdc_id` 173410) sprawdzono też warstwą serwisu, bez HTTP
 Liczba zapytań nie zależy od rozmiaru strony, więc nie ma N+1. Dodatkowe
 indeksy nie są potrzebne przy tym rozmiarze katalogu.
 
-### 7.2. Znane ograniczenia
+### 7.2. Panel z prawdziwym backendem
+
+W przeglądarce, na koncie `admin@mealmind.local`, przeszły: lista, błąd
+walidacji formularza, dodanie produktu z polskim aliasem, wyszukanie go bez
+polskich znaków, edycja z dezaktywacją i usunięcie. Sprawdzono motyw ciemny
+na desktopie i jasny w widoku 375 px (bez poziomego przewijania). Odpowiedzi
+`409 ingredient_in_use` nie sprawdzono w przeglądarce (brak przepisów w bazie);
+obejmują ją testy backendu i frontendu.
+
+### 7.3. Znane ograniczenia
 
 - Nazwy z USDA są tylko angielskie; polskie aliasy dodaje się ręcznie, więc
   zaraz po imporcie polskie wyszukiwanie nie znajduje produktów.
