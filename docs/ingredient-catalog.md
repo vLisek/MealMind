@@ -2,8 +2,8 @@
 
 > **Status: wersja robocza.** Zaimplementowane są: normalizacja nazw, walidacja
 > wartości liczbowych, kompletność, wyszukiwanie dokładnych kandydatów i import
-> USDA. Endpointy i panel administracyjny jeszcze nie istnieją — sekcja o API
-> opisuje uzgodniony kontrakt. Model danych:
+> USDA oraz endpointy odczytu (GET). Zapis (POST, PATCH, DELETE) i panel
+> administracyjny jeszcze nie istnieją. Model danych:
 > [recipes-data-model.md](recipes-data-model.md).
 
 ## 1. Źródło danych
@@ -199,7 +199,10 @@ Dla odrzuconych rekordów podawane są `fdc_id` i przyczyna (pierwsze 20).
 Odrzucenie całego rekordu: błędna wartość odżywcza, sprzeczne powtórzenie,
 pusta nazwa lub dłuższa niż 255 znaków. Brak wartości nie jest błędem.
 
-## 6. Kontrakt API (uzgodniony, niezaimplementowany)
+## 6. Kontrakt API
+
+Odczyt (GET) jest zaimplementowany, operacje zapisu jeszcze nie. Wszystkie
+endpointy wymagają Bearer JWT i korzystają z limitu `authenticated-api`.
 
 | Metoda | Ścieżka | Dostęp |
 | --- | --- | --- |
@@ -225,6 +228,44 @@ Odpowiedź listy:
 Identyfikatory są liczbami, a wartości dziesiętne ciągami lub `null`. Brak
 danych żywieniowych nie jest przedstawiany jako zera. Usunięcie produktu
 użytego w przepisie zwraca `409 ingredient_in_use`.
+
+Parametry:
+
+- `q` — do 100 znaków; puste (także z samych niewidocznych znaków) nie filtruje;
+- `page` — 1–1 000 000; strona za ostatnią ma puste `items`;
+- `sort=name` porządkuje po nazwie znormalizowanej (bez względu na wielkość
+  liter i polskie znaki); przy równych wartościach zawsze rosnąco po ID;
+- `is_active` — `true`, `false`, `1` lub `0`;
+- `source` — `usda_fdc` lub `manual`;
+- parametr pusty jest traktowany jak pominięty, nieznany daje 422.
+
+Element listy:
+
+```json
+{
+  "id": 12,
+  "name": "Butter, salted",
+  "aliases": [{"name": "Masło solone", "locale": "pl"}],
+  "is_active": true,
+  "origin": "usda_fdc",
+  "nutrition_source": "manual",
+  "nutrition": {"energy_kcal": "717.0000", "protein_g": "0.8500", "carbohydrates_g": "0.0600", "fat_g": null},
+  "nutrition_status": "partial"
+}
+```
+
+`origin` to pochodzenie produktu (`usda_fdc` albo `manual`), a
+`nutrition_source` — bieżące źródło wartości odżywczych (`null`, gdy brak
+rekordu; wtedy `nutrition` też jest `null`).
+
+Szczegóły (`/{ingredient}`) dodają `description`, `density_g_per_ml`
+(ciąg z 6 miejscami lub `null`), `created_at` i `updated_at`. Szczegóły
+administratora dodają `sources`: `source`, `external_id`, `source_name`,
+`source_version`, `source_updated_at`, `imported_at`.
+
+Kody: `401` bez tokenu, `403` dla użytkownika na ścieżkach `/api/admin/*`
+(przed walidacją parametrów), `404` dla nieznanego lub niepoprawnego ID,
+`422` dla błędnych parametrów, `429` po przekroczeniu limitu.
 
 Alias może mieć `locale` `pl`, `en` albo `null`. Schemat z #44 dopuszcza jeden
 alias o danej znormalizowanej formie na produkt, niezależnie od `locale`.
