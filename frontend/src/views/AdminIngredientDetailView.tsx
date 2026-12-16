@@ -5,16 +5,16 @@ import {
   NO_DATA,
   NUTRIENTS,
   NUTRITION_STATUS_LABELS,
-  ORIGIN_LABELS,
   formatDateTime,
   formatDecimal,
+  originLabel,
 } from '../ingredients/format';
 import { LoadedIngredient } from '../ingredients/LoadedIngredient';
 import { readRouteState } from '../ingredients/routeState';
 import { useScrollToTop } from '../ingredients/useScrollToTop';
 import type { AdminIngredientDetail } from '../types/api';
 
-const LOCALE_LABELS = { pl: 'polski', en: 'angielski' } as const;
+const LOCALE_LABELS: Record<string, string> = { pl: 'polski', en: 'angielski' };
 
 function Facts({ items }: { items: readonly [string, string][] }) {
   return (
@@ -36,10 +36,10 @@ function Details({ data }: { data: AdminIngredientDetail }) {
         <Facts
           items={[
             ['Stan', data.is_active ? 'Aktywny' : 'Nieaktywny'],
-            ['Pochodzenie produktu', ORIGIN_LABELS[data.origin]],
+            ['Pochodzenie produktu', originLabel(data.origin)],
             [
               'Źródło wartości odżywczych',
-              data.nutrition_source ? ORIGIN_LABELS[data.nutrition_source] : NO_DATA,
+              data.nutrition_source ? originLabel(data.nutrition_source) : NO_DATA,
             ],
             ['Kompletność wartości', NUTRITION_STATUS_LABELS[data.nutrition_status]],
             [
@@ -74,7 +74,7 @@ function Details({ data }: { data: AdminIngredientDetail }) {
             {data.aliases.map((alias) => (
               <li key={alias.name}>
                 {alias.name}
-                {alias.locale && ` (${LOCALE_LABELS[alias.locale]})`}
+                {alias.locale && ` (${LOCALE_LABELS[alias.locale] ?? alias.locale})`}
               </li>
             ))}
           </ul>
@@ -89,7 +89,7 @@ function Details({ data }: { data: AdminIngredientDetail }) {
             <Facts
               key={`${source.source}:${source.external_id}`}
               items={[
-                ['Źródło', source.source === 'usda_fdc' ? ORIGIN_LABELS.usda_fdc : source.source],
+                ['Źródło', originLabel(source.source)],
                 ['Identyfikator zewnętrzny', source.external_id],
                 ['Nazwa w źródle', source.source_name ?? NO_DATA],
                 ['Wydanie', source.source_version ?? NO_DATA],

@@ -235,13 +235,14 @@ export function IngredientForm({
                     id={id}
                     className="catalog-select"
                     value={alias.locale}
-                    onChange={(event) =>
-                      changeAlias(index, { locale: event.target.value as AliasValues['locale'] })
-                    }
+                    onChange={(event) => changeAlias(index, { locale: event.target.value })}
                   >
                     <option value="">Dowolny</option>
                     <option value="pl">Polski</option>
                     <option value="en">Angielski</option>
+                    {!['', 'pl', 'en'].includes(alias.locale) && (
+                      <option value={alias.locale}>{alias.locale}</option>
+                    )}
                   </select>
                 )}
               </FormField>

@@ -12,8 +12,7 @@ use OpenApi\Spec as OA;
         'name' => new OA\Schema(type: 'string', example: 'Masło solone'),
         'locale' => new OA\Schema(
             type: ['string', 'null'],
-            enum: ['pl', 'en', null],
-            description: 'Język aliasu; null oznacza nazwę niezależną od języka.',
+            description: 'Język aliasu; null oznacza nazwę niezależną od języka. Katalog zapisuje pl, en albo null.',
             example: 'pl'
         ),
     ]
@@ -45,14 +44,12 @@ use OpenApi\Spec as OA;
         'is_active' => new OA\Schema(type: 'boolean', example: true),
         'origin' => new OA\Schema(
             type: 'string',
-            enum: ['usda_fdc', 'manual'],
-            description: 'Pochodzenie produktu.',
+            description: 'Pochodzenie produktu: usda_fdc, manual albo identyfikator innego źródła zapisanego w bazie.',
             example: 'usda_fdc'
         ),
         'nutrition_source' => new OA\Schema(
             type: ['string', 'null'],
-            enum: ['usda_fdc', 'manual', null],
-            description: 'Bieżące źródło wartości odżywczych; null, gdy brak rekordu.',
+            description: 'Bieżące źródło wartości odżywczych (jak origin); null, gdy brak rekordu.',
             example: 'manual'
         ),
         'nutrition' => new OA\Schema(ref: '#/components/schemas/IngredientNutrition'),

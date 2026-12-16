@@ -7,6 +7,11 @@ export const ORIGIN_LABELS: Record<IngredientOrigin, string> = {
   manual: 'Ręczne',
 };
 
+/** A source without a label is shown by its identifier. */
+export function originLabel(source: string): string {
+  return Object.hasOwn(ORIGIN_LABELS, source) ? ORIGIN_LABELS[source as IngredientOrigin] : source;
+}
+
 export const NUTRITION_STATUS_LABELS: Record<NutritionStatus, string> = {
   complete: 'Kompletne',
   partial: 'Częściowe',

@@ -1,6 +1,6 @@
 # Katalog produktów i dane żywieniowe (#45)
 
-> **Status: wersja robocza.** Zaimplementowane są: normalizacja nazw, walidacja
+> Zaimplementowane są: normalizacja nazw, walidacja
 > wartości liczbowych, kompletność, wyszukiwanie dokładnych kandydatów i import
 > USDA, REST API (odczyt i zapis) i jego dokumentacja OpenAPI
 > ([openapi.md](openapi.md)) oraz panel administracyjny (`/admin/ingredients`).
@@ -255,7 +255,9 @@ Element listy:
 }
 ```
 
-`origin` to pochodzenie produktu (`usda_fdc` albo `manual`), a
+`origin` to pochodzenie produktu (`usda_fdc` albo `manual`; dane zapisane poza
+katalogiem, np. przez `RecipesDataTestSeeder`, mogą mieć inny identyfikator,
+który API zwraca bez zmian — klient nie może zakładać zamkniętej listy), a
 `nutrition_source` — bieżące źródło wartości odżywczych (`null`, gdy brak
 rekordu; wtedy `nutrition` też jest `null`).
 

@@ -115,6 +115,22 @@ describe('catalog client and helpers', () => {
     expect(params.get('q')).toBe('a&b 100%');
   });
 
+  it('accepts a source and a locale that other parts of the system stored', async () => {
+    mockFetch(() =>
+      list([
+        {
+          ...BUTTER,
+          origin: 'synthetic_test_source',
+          nutrition_source: 'synthetic_test_source',
+          aliases: [{ name: 'Masło', locale: 'de' }],
+        },
+      ]),
+    );
+    renderAt('/admin/ingredients');
+
+    expect(await screen.findByText('Źródło: synthetic_test_source')).toBeInTheDocument();
+  });
+
   it('rejects responses that do not match the contract', async () => {
     mockFetch(() => list([{ ...BUTTER, nutrition_status: 'unknown' } as unknown as Ingredient]));
     const listResult = await listAdminIngredients({});

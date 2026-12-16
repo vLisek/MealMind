@@ -296,6 +296,7 @@ describe('deleting', () => {
 
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Usuń produkt' })).toHaveFocus();
     expect(writes).toHaveLength(0);
 
     click('Usuń produkt');

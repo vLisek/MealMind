@@ -11,7 +11,7 @@ import {
   Input,
   LoadingState,
 } from '../components/ui';
-import { NUTRITION_STATUS_LABELS, ORIGIN_LABELS } from '../ingredients/format';
+import { NUTRITION_STATUS_LABELS, ORIGIN_LABELS, originLabel } from '../ingredients/format';
 import {
   DEFAULT_SORT,
   SEARCH_MAX_LENGTH,
@@ -91,7 +91,7 @@ function ResultList({ data, search }: { data: IngredientListPayload; search: str
             >
               {item.is_active ? 'Aktywny' : 'Nieaktywny'}
             </li>
-            <li className="catalog-badge">Źródło: {ORIGIN_LABELS[item.origin]}</li>
+            <li className="catalog-badge">Źródło: {originLabel(item.origin)}</li>
             <li className="catalog-badge">
               Wartości: {NUTRITION_STATUS_LABELS[item.nutrition_status]}
             </li>

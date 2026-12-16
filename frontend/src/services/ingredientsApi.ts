@@ -25,16 +25,8 @@ function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-function isOrigin(value: unknown): boolean {
-  return value === 'usda_fdc' || value === 'manual';
-}
-
 function isAlias(value: unknown): value is IngredientAlias {
-  return (
-    isObject(value) &&
-    typeof value.name === 'string' &&
-    (value.locale === null || value.locale === 'pl' || value.locale === 'en')
-  );
+  return isObject(value) && typeof value.name === 'string' && isNullableString(value.locale);
 }
 
 function isNutrition(value: unknown): value is IngredientNutrition {
@@ -55,8 +47,8 @@ function isIngredient(value: unknown): value is Ingredient {
     Array.isArray(value.aliases) &&
     value.aliases.every(isAlias) &&
     typeof value.is_active === 'boolean' &&
-    isOrigin(value.origin) &&
-    (value.nutrition_source === null || isOrigin(value.nutrition_source)) &&
+    typeof value.origin === 'string' &&
+    isNullableString(value.nutrition_source) &&
     (value.nutrition === null || isNutrition(value.nutrition)) &&
     (value.nutrition_status === 'complete' ||
       value.nutrition_status === 'partial' ||

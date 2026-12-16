@@ -1,7 +1,6 @@
 import type {
   AdminIngredientDetail,
   ApiClientError,
-  IngredientAliasLocale,
   IngredientNutrition,
   IngredientPayload,
 } from '../types/api';
@@ -18,7 +17,7 @@ export interface AliasValues {
   /** Stable React key, never sent to the server. */
   key: number;
   name: string;
-  locale: IngredientAliasLocale | '';
+  locale: string;
 }
 
 export interface IngredientFormValues {

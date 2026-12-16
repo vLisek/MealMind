@@ -243,11 +243,10 @@ export type IngredientOrigin = 'usda_fdc' | 'manual';
 /** Completeness of the four nutrition values, derived by the backend. */
 export type NutritionStatus = 'complete' | 'partial' | 'missing';
 
-export type IngredientAliasLocale = 'pl' | 'en';
-
 export interface IngredientAlias {
   name: string;
-  locale: IngredientAliasLocale | null;
+  /** `pl`, `en` or null when written by the catalog; other stored values are passed through. */
+  locale: string | null;
 }
 
 /** Values per 100 g as decimal strings. `null` means unknown, which is not zero. */
@@ -264,8 +263,9 @@ export interface Ingredient {
   name: string;
   aliases: IngredientAlias[];
   is_active: boolean;
-  origin: IngredientOrigin;
-  nutrition_source: IngredientOrigin | null;
+  /** Usually an `IngredientOrigin`; the database may hold other source identifiers. */
+  origin: string;
+  nutrition_source: string | null;
   nutrition: IngredientNutrition | null;
   nutrition_status: NutritionStatus;
 }

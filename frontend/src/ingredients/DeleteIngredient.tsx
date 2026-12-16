@@ -20,6 +20,8 @@ export function DeleteIngredient({ ingredient, onDeleted, onDeactivated }: Delet
   const pendingRef = useRef(false);
   const mountedRef = useRef(true);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const openRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -32,10 +34,14 @@ export function DeleteIngredient({ ingredient, onDeleted, onDeactivated }: Delet
   useEffect(() => {
     if (isConfirming) {
       cancelRef.current?.focus();
+    } else if (restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      openRef.current?.focus();
     }
   }, [isConfirming]);
 
   function close() {
+    restoreFocusRef.current = true;
     setIsConfirming(false);
     setError(null);
   }
@@ -151,6 +157,7 @@ export function DeleteIngredient({ ingredient, onDeleted, onDeactivated }: Delet
       ) : (
         <div>
           <Button
+            ref={openRef}
             variant="danger"
             onClick={() => {
               setIsInUse(false);
