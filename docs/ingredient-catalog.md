@@ -1,10 +1,10 @@
 # Katalog produktów i dane żywieniowe (#45)
 
 > **Status: wersja robocza.** Zaimplementowane są: normalizacja nazw, walidacja
-> wartości liczbowych, wyznaczanie kompletności i wyszukiwanie dokładnych
-> kandydatów. Import USDA, endpointy i panel administracyjny jeszcze nie
-> istnieją — sekcje o nich opisują planowany kontrakt do uzgodnienia z
-> #46–#52. Model danych: [recipes-data-model.md](recipes-data-model.md).
+> wartości liczbowych, kompletność, wyszukiwanie dokładnych kandydatów i import
+> USDA. Endpointy i panel administracyjny jeszcze nie istnieją — sekcja o API
+> opisuje uzgodniony kontrakt. Model danych:
+> [recipes-data-model.md](recipes-data-model.md).
 
 ## 1. Źródło danych
 
@@ -121,7 +121,85 @@ nazwa główna lub alias po normalizacji są identyczne z szukaną nazwą (domy�
 tylko aktywne, bez duplikatów, po ID). Nigdy nie wybiera jednego z nich. Także
 pojedynczy wynik nie potwierdza tożsamości produktu (#52).
 
-## 5. Planowany kontrakt API (niezaimplementowany)
+## 5. Import USDA
+
+Komenda czyta lokalne, rozpakowane pliki; nie pobiera niczego z sieci i nie
+jest uruchamiana automatycznie (ani przez seeder, ani przez endpoint).
+
+### 5.1. Przygotowanie plików (PowerShell)
+
+Pobierz archiwum z adresu z sekcji 1 poza repozytorium, sprawdź sumę i rozpakuj:
+
+```powershell
+Get-FileHash .\FoodData_Central_sr_legacy_food_csv_2018-04.zip -Algorithm SHA256
+```
+
+```powershell
+Expand-Archive .\FoodData_Central_sr_legacy_food_csv_2018-04.zip -DestinationPath .
+```
+
+Skopiuj pliki do kontenera backendu (`backend/storage` nie jest montowany).
+Polecenia uruchamiaj w katalogu repozytorium, podając własną ścieżkę do
+rozpakowanego folderu:
+
+```powershell
+docker compose exec backend mkdir -p storage/app/private/usda
+```
+
+```powershell
+docker compose cp "<folder-z-csv>/." backend:/app/storage/app/private/usda
+```
+
+Pliki znikają po odtworzeniu kontenera (np. `up --build`) — wystarczy skopiować
+je ponownie. Zaimportowane dane zostają w bazie. Nie umieszczaj ich w
+`backend/storage`: trafiłyby do obrazu Dockera.
+
+### 5.2. Uruchomienie
+
+```powershell
+docker compose exec backend php artisan ingredients:import-usda --path=storage/app/private/usda --source-version=sr_legacy_2018-04 --dry-run
+```
+
+```powershell
+docker compose exec backend php artisan ingredients:import-usda --path=storage/app/private/usda --source-version=sr_legacy_2018-04
+```
+
+`--dry-run` waliduje dane i przewiduje wynik bez zapisu.
+
+Raport: `Created`, `Updated`, `Unchanged`, `Skipped` i `Invalid` są rozłączne.
+`Manual nutrition protected` i `Incomplete nutrition` mogą się z nimi pokrywać.
+Dla odrzuconych rekordów podawane są `fdc_id` i przyczyna (pierwsze 20).
+
+| Kod wyjścia | Znaczenie |
+| --- | --- |
+| 0 | import dokończony (mógł odrzucić pojedyncze rekordy) |
+| 1 | awaria w trakcie zapisu; wcześniejsze produkty są zapisane — uruchom ponownie |
+| 2 | błąd opcji, plików, sumy kontrolnej, jednostek lub wersji; nic nie zapisano |
+| 3 | trwa inny import |
+
+### 5.3. Zasady zapisu
+
+- Produkt rozpoznawany jest wyłącznie po parze (`source`, `external_id`). Nazwy
+  nie łączą produktów, a źródło nie jest dopinane do produktu ręcznego.
+- Produkt, źródło i żywienie zapisywane są w jednej transakcji na produkt.
+- Istniejący produkt zachowuje ID, nazwę, aliasy, opis, gęstość i aktywność —
+  import nie reaktywuje produktu zdezaktywowanego.
+- Żywienie jest aktualizowane tylko wtedy, gdy nadal pochodzi z tego samego
+  rekordu USDA. Dane `manual` (także cztery `NULL`) pozostają.
+- Ponowny import bez zmian nie zmienia znaczników czasu ani `imported_at`.
+- Produktu nieobecnego w nowym pliku import nie usuwa. Produkt usunięty ręcznie
+  zostanie utworzony ponownie z nowym ID — dlatego zalecana jest dezaktywacja.
+- Kolejność wydań wyznacza pole `released` w
+  `backend/config/ingredients.php`. Dane z nowszego albo nieznanego wydania nie
+  są nadpisywane starszym (`Skipped`). Nieobsługiwane wydanie jest odrzucane.
+- Równoległe importy blokuje blokada doradcza PostgreSQL. Kolejność blokad
+  wierszy: `ingredients`, potem źródło i żywienie — ręczna edycja katalogu musi
+  zachować tę samą.
+
+Odrzucenie całego rekordu: błędna wartość odżywcza, sprzeczne powtórzenie,
+pusta nazwa lub dłuższa niż 255 znaków. Brak wartości nie jest błędem.
+
+## 6. Kontrakt API (uzgodniony, niezaimplementowany)
 
 | Metoda | Ścieżka | Dostęp |
 | --- | --- | --- |
@@ -150,3 +228,21 @@ użytego w przepisie zwraca `409 ingredient_in_use`.
 
 Alias może mieć `locale` `pl`, `en` albo `null`. Schemat z #44 dopuszcza jeden
 alias o danej znormalizowanej formie na produkt, niezależnie od `locale`.
+
+### 6.1. Ustalenia dla #46–#52
+
+- Wartości dziesiętne w żądaniach i odpowiedziach to tekst z kropką, w
+  precyzji modelu #44. Nadmiarowe miejsca po przecinku w żądaniu: 422. Nie
+  dotyczy to identyfikatorów, liczników ani paginacji.
+- Źródło żywienia zmienia się na `manual` tylko przy rzeczywistej zmianie
+  wartości, porównywanej liczbowo (`12.5` = `12.5000`; `null` i `0` to różne
+  wartości). Wtedy `ingredient_source_id = null`, a wpis w `ingredient_sources`
+  zostaje.
+- Filtr `source` oznacza pochodzenie produktu, niezależnie od bieżącego źródła
+  żywienia; API i interfejs pokazują obie informacje osobno.
+- `q`: wszystkie słowa muszą wystąpić w jednej znormalizowanej nazwie głównej
+  albo w jednym aliasie. Bez duplikatów i bez utożsamiania produktów.
+- Nieznane parametry listy: 422.
+- Nazwa identyczna po polsku i angielsku: alias z `locale = null`.
+- Preferowana jest dezaktywacja; usunięcie jest dopuszczalne, jeśli pozwala na
+  to integralność danych.
