@@ -37,13 +37,13 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE dietary_properties
             ADD CONSTRAINT dietary_properties_code_not_blank_check
-            CHECK (btrim(code) <> '')
+            CHECK (code ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE dietary_properties
             ADD CONSTRAINT dietary_properties_name_not_blank_check
-            CHECK (btrim(name) <> '')
+            CHECK (name ~ '[^[:space:]]')
         ");
 
         Schema::create('ingredient_dietary_properties', function (Blueprint $table): void {
@@ -84,7 +84,7 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE ingredient_dietary_properties
             ADD CONSTRAINT ingredient_dietary_properties_source_not_blank_check
-            CHECK (source IS NULL OR btrim(source) <> '')
+            CHECK (source IS NULL OR source ~ '[^[:space:]]')
         ");
     }
 

@@ -134,12 +134,19 @@ class IngredientCatalogAndNutritionTest extends TestCase
     {
         $ingredientA = Ingredient::factory()->create();
         $ingredientB = Ingredient::factory()->create();
-        $sourceOfA = IngredientSource::factory()->for($ingredientA)->create();
+        $sourceOfA = IngredientSource::factory()->for($ingredientA)->create([
+            'source' => 'usda_fdc',
+        ]);
+        $otherSourceOfB = IngredientSource::factory()->for($ingredientB)->create([
+            'source' => 'synthetic_test_source',
+        ]);
 
+        // Valid external source (same ingredient + same source type)
         $valid = IngredientNutrition::factory()->fromSource($sourceOfA)->create();
         $this->assertSame($sourceOfA->id, $valid->ingredientSource?->id);
         $this->assertSame($valid->ingredient_id, $sourceOfA->nutrition?->ingredient_id);
 
+        // Source belonging to another ingredient is rejected
         $this->assertDatabaseRejects(function () use ($ingredientB, $sourceOfA): void {
             DB::table('ingredient_nutrition')->insert([
                 'ingredient_id' => $ingredientB->id,
@@ -151,6 +158,19 @@ class IngredientCatalogAndNutritionTest extends TestCase
             ]);
         }, self::SQLSTATE_FOREIGN_KEY_VIOLATION, 'Linking nutrition to another ingredient source must be rejected.');
 
+        // Source of a different kind belonging to the same ingredient is rejected
+        $this->assertDatabaseRejects(function () use ($ingredientB, $otherSourceOfB): void {
+            DB::table('ingredient_nutrition')->insert([
+                'ingredient_id' => $ingredientB->id,
+                'energy_kcal' => '50.0000',
+                'source' => 'usda_fdc',
+                'ingredient_source_id' => $otherSourceOfB->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }, self::SQLSTATE_FOREIGN_KEY_VIOLATION, 'Linking nutrition to a source with a mismatched source type must be rejected.');
+
+        // External source without ingredient_source_id is rejected
         $this->assertDatabaseRejects(function () use ($ingredientB): void {
             DB::table('ingredient_nutrition')->insert([
                 'ingredient_id' => $ingredientB->id,
@@ -161,6 +181,30 @@ class IngredientCatalogAndNutritionTest extends TestCase
                 'updated_at' => now(),
             ]);
         }, self::SQLSTATE_CHECK_VIOLATION, 'External nutrition source without ingredient_source_id must be rejected.');
+
+        // Manual nutrition referencing an external source is rejected
+        $this->assertDatabaseRejects(function () use ($ingredientB, $otherSourceOfB): void {
+            DB::table('ingredient_nutrition')->insert([
+                'ingredient_id' => $ingredientB->id,
+                'energy_kcal' => '50.0000',
+                'source' => 'manual',
+                'ingredient_source_id' => $otherSourceOfB->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }, self::SQLSTATE_CHECK_VIOLATION, 'Manual nutrition with ingredient_source_id must be rejected.');
+
+        // Referenced source cannot be deleted directly, but deleting the unused ingredient cascades cleanly
+        $this->assertDatabaseRejects(function () use ($sourceOfA): void {
+            DB::table('ingredient_sources')->where('id', $sourceOfA->id)->delete();
+        }, self::SQLSTATE_FOREIGN_KEY_VIOLATION, 'Deleting a referenced ingredient_source directly must be rejected.');
+
+        $ingredientAId = $ingredientA->id;
+        $ingredientA->delete();
+
+        $this->assertDatabaseMissing('ingredients', ['id' => $ingredientAId]);
+        $this->assertDatabaseMissing('ingredient_sources', ['id' => $sourceOfA->id]);
+        $this->assertDatabaseMissing('ingredient_nutrition', ['ingredient_id' => $ingredientAId]);
     }
 
     public function test_ingredient_source_uniqueness_and_alias_rules(): void
@@ -260,5 +304,29 @@ class IngredientCatalogAndNutritionTest extends TestCase
         $this->assertNull($nutrition->getAttribute('source'));
         $this->assertNull($nutrition->getAttribute('ingredient_source_id'));
         $this->assertSame('25.0000', $nutrition->energy_kcal);
+    }
+
+    public function test_whitespace_only_ingredient_names_are_rejected_while_text_with_whitespace_is_accepted(): void
+    {
+        foreach (['', '   ', "\t", "\n", " \t\r\n "] as $blank) {
+            $this->assertDatabaseRejects(function () use ($blank): void {
+                DB::table('ingredients')->insert([
+                    'name' => $blank,
+                    'normalized_name' => 'valid',
+                    'is_active' => true,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }, self::SQLSTATE_CHECK_VIOLATION, 'Whitespace-only ingredient name must be rejected.');
+        }
+
+        $ingredient = Ingredient::factory()->create([
+            'name' => "Pomidor\tmalinowy",
+            'normalized_name' => 'pomidor malinowy',
+            'description' => null,
+        ]);
+
+        $this->assertSame("Pomidor\tmalinowy", $ingredient->fresh()->name);
+        $this->assertNull($ingredient->fresh()->description);
     }
 }

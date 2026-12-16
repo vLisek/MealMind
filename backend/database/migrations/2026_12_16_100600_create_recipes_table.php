@@ -84,7 +84,7 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE recipes
             ADD CONSTRAINT recipes_title_not_blank_check
-            CHECK (btrim(title) <> '')
+            CHECK (title ~ '[^[:space:]]')
         ");
 
         DB::statement('
@@ -102,7 +102,7 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE recipes
             ADD CONSTRAINT recipes_external_id_not_blank_check
-            CHECK (external_id IS NULL OR btrim(external_id) <> '')
+            CHECK (external_id IS NULL OR external_id ~ '[^[:space:]]')
         ");
 
         DB::statement("

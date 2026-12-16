@@ -29,21 +29,24 @@ return new class extends Migration
         DB::statement('
             ALTER TABLE ingredient_nutrition
             ADD CONSTRAINT ingredient_nutrition_source_belongs_to_ingredient_foreign
-            FOREIGN KEY (ingredient_id, ingredient_source_id)
-            REFERENCES ingredient_sources (ingredient_id, id)
+            FOREIGN KEY (ingredient_id, ingredient_source_id, source)
+            REFERENCES ingredient_sources (ingredient_id, id, source)
             ON DELETE NO ACTION
         ');
 
         DB::statement("
             ALTER TABLE ingredient_nutrition
             ADD CONSTRAINT ingredient_nutrition_source_not_blank_check
-            CHECK (btrim(source) <> '')
+            CHECK (source ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE ingredient_nutrition
-            ADD CONSTRAINT ingredient_nutrition_external_source_requires_reference_check
-            CHECK (source = 'manual' OR ingredient_source_id IS NOT NULL)
+            ADD CONSTRAINT ingredient_nutrition_source_reference_consistency_check
+            CHECK (
+                (source = 'manual' AND ingredient_source_id IS NULL)
+                OR (source <> 'manual' AND ingredient_source_id IS NOT NULL)
+            )
         ");
 
         foreach (['energy_kcal', 'protein_g', 'carbohydrates_g', 'fat_g'] as $column) {

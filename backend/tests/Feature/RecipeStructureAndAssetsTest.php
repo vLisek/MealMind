@@ -341,4 +341,60 @@ class RecipeStructureAndAssetsTest extends TestCase
         $image->fill(['recipe_id' => 999, 'disk' => 'local', 'path' => 'recipes/a.jpg']);
         $this->assertNull($image->getAttribute('recipe_id'));
     }
+
+    public function test_whitespace_only_recipe_texts_are_rejected_while_multiline_text_and_null_are_accepted(): void
+    {
+        $owner = User::factory()->create();
+        $recipe = Recipe::factory()->for($owner)->create();
+        $ingredient = Ingredient::factory()->create();
+
+        foreach (['', '   ', "\t", "\n", " \t\r\n "] as $blank) {
+            $this->assertDatabaseRejects(function () use ($owner, $blank): void {
+                DB::table('recipes')->insert([
+                    'user_id' => $owner->id,
+                    'owner_type' => 'user',
+                    'title' => $blank,
+                    'visibility' => 'private',
+                    'source' => 'manual',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }, self::SQLSTATE_CHECK_VIOLATION, 'Whitespace-only recipe title must be rejected.');
+
+            $this->assertDatabaseRejects(function () use ($recipe, $blank): void {
+                DB::table('recipe_ingredients')->insert([
+                    'recipe_id' => $recipe->id,
+                    'ingredient_id' => null,
+                    'source_ingredient_name' => $blank,
+                    'position' => 1,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }, self::SQLSTATE_CHECK_VIOLATION, 'Whitespace-only descriptive ingredient name must be rejected.');
+
+            $this->assertDatabaseRejects(function () use ($recipe, $blank): void {
+                DB::table('recipe_steps')->insert([
+                    'recipe_id' => $recipe->id,
+                    'position' => 1,
+                    'instruction' => $blank,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }, self::SQLSTATE_CHECK_VIOLATION, 'Whitespace-only step instruction must be rejected.');
+        }
+
+        // Valid multiline text and allowed NULL values must be accepted
+        $catalogItem = $recipe->ingredients()->create([
+            'ingredient_id' => $ingredient->id,
+            'source_ingredient_name' => null,
+            'position' => 1,
+        ]);
+        $multilineStep = $recipe->steps()->create([
+            'position' => 1,
+            'instruction' => "Rozgrzej patelnię.\n\tSmaż przez 3 minuty.",
+        ]);
+
+        $this->assertNull($catalogItem->fresh()->source_ingredient_name);
+        $this->assertSame("Rozgrzej patelnię.\n\tSmaż przez 3 minuty.", $multilineStep->fresh()->instruction);
+    }
 }

@@ -2,11 +2,13 @@
 
 namespace Database\Factories;
 
+use App\Enums\UnitDimension;
 use App\Models\Ingredient;
 use App\Models\Recipe;
 use App\Models\RecipeIngredient;
 use App\Models\Unit;
 use Illuminate\Database\Eloquent\Factories\Factory;
+use InvalidArgumentException;
 
 /**
  * @extends Factory<RecipeIngredient>
@@ -57,9 +59,26 @@ class RecipeIngredientFactory extends Factory
 
     public function normalized(?Unit $unit = null, string $quantity = '100.000000'): static
     {
-        return $this->state(fn (): array => [
-            'normalized_quantity' => $quantity,
-            'normalized_unit_id' => $unit?->id ?? Unit::factory(),
-        ]);
+        if ($unit !== null && ! $unit->is_base) {
+            throw new InvalidArgumentException(
+                'RecipeIngredientFactory::normalized() requires a base unit.'
+            );
+        }
+
+        return $this->state(function () use ($unit, $quantity): array {
+            $baseUnit = $unit
+                ?? Unit::query()
+                    ->where('dimension', UnitDimension::Mass->value)
+                    ->where('is_base', true)
+                    ->first()
+                ?? Unit::factory()->base(UnitDimension::Mass)->create();
+
+            return [
+                'unit_id' => $baseUnit->id,
+                'quantity' => $quantity,
+                'normalized_unit_id' => $baseUnit->id,
+                'normalized_quantity' => $quantity,
+            ];
+        });
     }
 }

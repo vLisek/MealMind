@@ -26,6 +26,7 @@ use App\Models\UnitAlias;
 use App\Models\User;
 use Database\Seeders\RecipesDataTestSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use InvalidArgumentException;
 use Tests\TestCase;
 
 class RecipesFactoriesAndSeederTest extends TestCase
@@ -134,5 +135,57 @@ class RecipesFactoriesAndSeederTest extends TestCase
             'daily_calorie_target' => 2000,
         ]);
         $this->assertSame(0, User::query()->where('role', UserRole::Admin->value)->count());
+    }
+
+    public function test_recipe_ingredient_factory_normalized_state_uses_base_units_consistently(): void
+    {
+        // Default call without arguments creates a truly normalized 100 g -> 100 g row
+        $first = RecipeIngredient::factory()->normalized()->create()->fresh();
+        $this->assertNotNull($first);
+        $this->assertSame('100.000000', $first->quantity);
+        $this->assertSame('100.000000', $first->normalized_quantity);
+        $this->assertSame($first->unit_id, $first->normalized_unit_id);
+        $this->assertSame('g', $first->normalizedUnit?->code);
+        $this->assertTrue($first->normalizedUnit?->is_base);
+
+        // Repeated calls in the same database reuse the existing base mass unit
+        $second = RecipeIngredient::factory()->normalized()->create()->fresh();
+        $this->assertSame($first->normalized_unit_id, $second->normalized_unit_id);
+        $this->assertSame(
+            1,
+            Unit::query()->where('dimension', UnitDimension::Mass->value)->where('is_base', true)->count()
+        );
+
+        // Explicit base unit sets matching source and normalized values by default
+        $ml = Unit::factory()->base(UnitDimension::Volume)->create();
+        $volumeRow = RecipeIngredient::factory()->normalized($ml, '250.000000')->create()->fresh();
+        $this->assertSame($ml->id, $volumeRow->unit_id);
+        $this->assertSame($ml->id, $volumeRow->normalized_unit_id);
+        $this->assertSame('250.000000', $volumeRow->quantity);
+        $this->assertSame('250.000000', $volumeRow->normalized_quantity);
+
+        // Explicit source overrides remain possible for conversion tests
+        $kg = Unit::factory()->mass()->create([
+            'code' => 'kg',
+            'name' => 'Kilogram',
+            'symbol' => 'kg',
+            'conversion_factor' => '1000.000000000',
+            'is_base' => false,
+        ]);
+        $convertedRow = RecipeIngredient::factory()
+            ->normalized($first->normalizedUnit, '500.000000')
+            ->create([
+                'unit_id' => $kg->id,
+                'quantity' => '0.500000',
+            ])
+            ->fresh();
+        $this->assertSame($kg->id, $convertedRow->unit_id);
+        $this->assertSame('0.500000', $convertedRow->quantity);
+        $this->assertSame($first->normalized_unit_id, $convertedRow->normalized_unit_id);
+        $this->assertSame('500.000000', $convertedRow->normalized_quantity);
+
+        // Non-base unit is rejected
+        $this->expectException(InvalidArgumentException::class);
+        RecipeIngredient::factory()->normalized($kg);
     }
 }

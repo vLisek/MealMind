@@ -30,19 +30,19 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE ingredient_aliases
             ADD CONSTRAINT ingredient_aliases_name_not_blank_check
-            CHECK (btrim(name) <> '')
+            CHECK (name ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE ingredient_aliases
             ADD CONSTRAINT ingredient_aliases_normalized_name_not_blank_check
-            CHECK (btrim(normalized_name) <> '')
+            CHECK (normalized_name ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE ingredient_aliases
             ADD CONSTRAINT ingredient_aliases_locale_not_blank_check
-            CHECK (locale IS NULL OR btrim(locale) <> '')
+            CHECK (locale IS NULL OR locale ~ '[^[:space:]]')
         ");
 
         Schema::create('ingredient_sources', function (Blueprint $table): void {
@@ -64,21 +64,21 @@ return new class extends Migration
                 'ingredient_sources_source_external_id_unique'
             );
             $table->unique(
-                ['ingredient_id', 'id'],
-                'ingredient_sources_ingredient_id_id_unique'
+                ['ingredient_id', 'id', 'source'],
+                'ingredient_sources_ingredient_id_id_source_unique'
             );
         });
 
         DB::statement("
             ALTER TABLE ingredient_sources
             ADD CONSTRAINT ingredient_sources_source_not_blank_check
-            CHECK (btrim(source) <> '')
+            CHECK (source ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE ingredient_sources
             ADD CONSTRAINT ingredient_sources_external_id_not_blank_check
-            CHECK (btrim(external_id) <> '')
+            CHECK (external_id ~ '[^[:space:]]')
         ");
     }
 

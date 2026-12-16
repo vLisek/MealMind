@@ -33,19 +33,19 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE units
             ADD CONSTRAINT units_code_not_blank_check
-            CHECK (btrim(code) <> '')
+            CHECK (code ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE units
             ADD CONSTRAINT units_name_not_blank_check
-            CHECK (btrim(name) <> '')
+            CHECK (name ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE units
             ADD CONSTRAINT units_symbol_not_blank_check
-            CHECK (btrim(symbol) <> '')
+            CHECK (symbol ~ '[^[:space:]]')
         ");
 
         DB::statement("
@@ -100,19 +100,19 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE unit_aliases
             ADD CONSTRAINT unit_aliases_alias_not_blank_check
-            CHECK (btrim(alias) <> '')
+            CHECK (alias ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE unit_aliases
             ADD CONSTRAINT unit_aliases_normalized_alias_not_blank_check
-            CHECK (btrim(normalized_alias) <> '')
+            CHECK (normalized_alias ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE unit_aliases
             ADD CONSTRAINT unit_aliases_locale_not_blank_check
-            CHECK (locale IS NULL OR btrim(locale) <> '')
+            CHECK (locale IS NULL OR locale ~ '[^[:space:]]')
         ");
     }
 

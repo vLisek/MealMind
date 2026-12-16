@@ -45,19 +45,19 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE recipe_images
             ADD CONSTRAINT recipe_images_disk_not_blank_check
-            CHECK (btrim(disk) <> '')
+            CHECK (disk ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE recipe_images
             ADD CONSTRAINT recipe_images_path_not_blank_check
-            CHECK (btrim(path) <> '')
+            CHECK (path ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE recipe_images
             ADD CONSTRAINT recipe_images_mime_type_not_blank_check
-            CHECK (btrim(mime_type) <> '')
+            CHECK (mime_type ~ '[^[:space:]]')
         ");
 
         DB::statement('
@@ -81,7 +81,7 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE recipe_images
             ADD CONSTRAINT recipe_images_source_url_not_blank_check
-            CHECK (source_url IS NULL OR btrim(source_url) <> '')
+            CHECK (source_url IS NULL OR source_url ~ '[^[:space:]]')
         ");
     }
 

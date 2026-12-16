@@ -25,13 +25,13 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE ingredients
             ADD CONSTRAINT ingredients_name_not_blank_check
-            CHECK (btrim(name) <> '')
+            CHECK (name ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE ingredients
             ADD CONSTRAINT ingredients_normalized_name_not_blank_check
-            CHECK (btrim(normalized_name) <> '')
+            CHECK (normalized_name ~ '[^[:space:]]')
         ");
 
         DB::statement("

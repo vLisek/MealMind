@@ -21,13 +21,13 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE recipe_categories
             ADD CONSTRAINT recipe_categories_name_not_blank_check
-            CHECK (btrim(name) <> '')
+            CHECK (name ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE recipe_categories
             ADD CONSTRAINT recipe_categories_slug_not_blank_check
-            CHECK (btrim(slug) <> '')
+            CHECK (slug ~ '[^[:space:]]')
         ");
 
         Schema::create('recipe_tags', function (Blueprint $table): void {
@@ -41,13 +41,13 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE recipe_tags
             ADD CONSTRAINT recipe_tags_name_not_blank_check
-            CHECK (btrim(name) <> '')
+            CHECK (name ~ '[^[:space:]]')
         ");
 
         DB::statement("
             ALTER TABLE recipe_tags
             ADD CONSTRAINT recipe_tags_slug_not_blank_check
-            CHECK (btrim(slug) <> '')
+            CHECK (slug ~ '[^[:space:]]')
         ");
     }
 

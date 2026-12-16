@@ -196,6 +196,23 @@ class DietaryPropertiesReviewsAndDeletionTest extends TestCase
         $this->assertNull($commentModel->getAttribute('recipe_id'));
         $this->assertNull($commentModel->getAttribute('user_id'));
         $this->assertSame('Smaczne', $commentModel->content);
+
+        foreach (['', '   ', "\t", "\n", " \t\r\n "] as $blankComment) {
+            $this->assertDatabaseRejects(function () use ($recipe, $reviewerA, $blankComment): void {
+                DB::table('recipe_comments')->insert([
+                    'recipe_id' => $recipe->id,
+                    'user_id' => $reviewerA->id,
+                    'content' => $blankComment,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }, self::SQLSTATE_CHECK_VIOLATION, 'Whitespace-only comment content must be rejected.');
+        }
+
+        $multilineComment = RecipeComment::factory()->for($recipe)->for($reviewerA)->create([
+            'content' => "Świetny przepis!\n\tZrobię ponownie.",
+        ]);
+        $this->assertSame("Świetny przepis!\n\tZrobię ponownie.", $multilineComment->fresh()->content);
     }
 
     public function test_deletion_cascades_and_restrictions_leave_no_orphaned_records(): void

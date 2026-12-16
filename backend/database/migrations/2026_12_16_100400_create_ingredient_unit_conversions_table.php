@@ -65,7 +65,7 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE ingredient_unit_conversions
             ADD CONSTRAINT ingredient_unit_conversions_source_not_blank_check
-            CHECK (source IS NULL OR btrim(source) <> '')
+            CHECK (source IS NULL OR source ~ '[^[:space:]]')
         ");
     }
 

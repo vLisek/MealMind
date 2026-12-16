@@ -50,7 +50,7 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE recipe_comments
             ADD CONSTRAINT recipe_comments_content_not_blank_check
-            CHECK (btrim(content) <> '')
+            CHECK (content ~ '[^[:space:]]')
         ");
     }
 

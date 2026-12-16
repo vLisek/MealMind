@@ -137,7 +137,7 @@ lub różne źródła mogą współistnieć w katalogu.
 | `carbohydrates_g` | `NUMERIC(12,4)` | TAK | `NULL` | Węglowodany w g / 100 g (`>= 0`) |
 | `fat_g` | `NUMERIC(12,4)` | TAK | `NULL` | Tłuszcz w g / 100 g (`>= 0`) |
 | `source` | `VARCHAR(64)` | NIE | — | Pochodzenie danych (np. `manual`, `usda_fdc`) |
-| `ingredient_source_id` | `BIGINT` | TAK | `NULL` | Złożony FK `(ingredient_id, ingredient_source_id)` → `ingredient_sources(ingredient_id, id)` |
+| `ingredient_source_id` | `BIGINT` | TAK | `NULL` | Złożony FK `(ingredient_id, ingredient_source_id, source)` → `ingredient_sources(ingredient_id, id, source)` |
 | `created_at` | `TIMESTAMPTZ` | NIE | — | Czas utworzenia |
 | `updated_at` | `TIMESTAMPTZ` | NIE | — | Czas aktualizacji |
 
@@ -533,15 +533,21 @@ integralność jest wyrażona deklaratywnie przez `PRIMARY KEY`, `FOREIGN KEY`, 
   odrzucający wartości spoza zakresu oraz `'NaN'::numeric` (`SQLSTATE 23514`), natomiast
   `'Infinity'` i `'-Infinity'` są dodatkowo odrzucane przez ograniczenie precyzji typu
   `NUMERIC(p, s)` (`SQLSTATE 22003`).
-- **Niepuste teksty:** pola nazw, kodów, slugów, aliasów, treści kroków i komentarzy
-  mają ograniczenia `CHECK (btrim(<kolumna>) <> '')`.
+- **Niepuste teksty:** pola nazw, kodów, slugów, aliasów, źródeł, treści kroków i komentarzy
+  mają ograniczenia `CHECK (<kolumna> ~ '[^[:space:]]')`, wymagające co najmniej jednego znaku
+  spoza klasy POSIX `[:space:]` (odrzucają puste ciągi, spacje, tabulatory i znaki nowej linii,
+  zachowując wielowierszowe treści oraz `NULL` dla kolumn opcjonalnych; bez deklarowania pełnego
+  wsparcia wszystkich białych znaków Unicode niezależnie od kolacji).
 - **Spójność źródła danych żywieniowych:** tabela `ingredient_sources` posiada
-  `UNIQUE (ingredient_id, id)`, a `ingredient_nutrition` złożony klucz obcy
-  `FOREIGN KEY (ingredient_id, ingredient_source_id) REFERENCES ingredient_sources (ingredient_id, id) ON DELETE NO ACTION`
-  (w trybie domyślnym `MATCH SIMPLE`). Dzięki temu:
-  - `ingredient_source_id = NULL` jest dozwolone dla `source = 'manual'`;
-  - dla źródeł zewnętrznych (`source <> 'manual'`) `ingredient_source_id` jest wymagane (`CHECK`)
-    i musi wskazywać źródło należące do **tego samego** produktu;
+  `UNIQUE (ingredient_id, id, source)` (obok `UNIQUE (source, external_id)`), a `ingredient_nutrition`
+  złożony klucz obcy
+  `FOREIGN KEY (ingredient_id, ingredient_source_id, source) REFERENCES ingredient_sources (ingredient_id, id, source) ON DELETE NO ACTION`
+  (w trybie domyślnym `MATCH SIMPLE`) oraz ograniczenie
+  `CHECK ((source = 'manual' AND ingredient_source_id IS NULL) OR (source <> 'manual' AND ingredient_source_id IS NOT NULL))`.
+  Dzięki temu:
+  - dane ręczne (`source = 'manual'`) nie mogą wskazywać rekordu w `ingredient_sources`;
+  - każde źródło zewnętrzne (`source <> 'manual'`) wymaga referencji wskazującej rekord należący
+    do **tego samego produktu** i mający **taki sam rodzaj `source`**;
   - bezpośrednie usunięcie używanego rekordu `ingredient_sources` jest blokowane (`23503`),
     natomiast usunięcie nieużywanego produktu z `ingredients` kaskadowo usuwa oba powiązane rekordy
     bez naruszenia FK.
@@ -560,13 +566,13 @@ integralność jest wyrażona deklaratywnie przez `PRIMARY KEY`, `FOREIGN KEY`, 
 - **Składniki przepisu:**
   - `UNIQUE (recipe_id, position)` i `CHECK (position > 0)`;
   - brak `UNIQUE (recipe_id, ingredient_id)` (ten sam produkt może wystąpić w przepisie wielokrotnie);
-  - `CHECK (ingredient_id IS NOT NULL OR (source_ingredient_name IS NOT NULL AND btrim(source_ingredient_name) <> ''))`;
+  - `CHECK (ingredient_id IS NOT NULL OR (source_ingredient_name IS NOT NULL AND source_ingredient_name ~ '[^[:space:]]'))`;
   - `CHECK ((normalized_quantity IS NULL AND normalized_unit_id IS NULL) OR (normalized_quantity IS NOT NULL AND normalized_unit_id IS NOT NULL))`.
 - **Kroki, zdjęcia, oceny, komentarze:**
-  - `recipe_steps`: `UNIQUE (recipe_id, position)`, `CHECK (position > 0)`, `CHECK (btrim(instruction) <> '')`;
+  - `recipe_steps`: `UNIQUE (recipe_id, position)`, `CHECK (position > 0)`, `CHECK (instruction ~ '[^[:space:]]')`;
   - `recipe_images`: `UNIQUE (recipe_id)`, `UNIQUE (disk, path)`, `size_bytes > 0`, `width > 0`, `height > 0`;
   - `recipe_ratings`: `UNIQUE (recipe_id, user_id)`, `CHECK (rating BETWEEN 1 AND 5)`;
-  - `recipe_comments`: `CHECK (btrim(content) <> '')`.
+  - `recipe_comments`: `CHECK (content ~ '[^[:space:]]')`.
 
 ---
 
@@ -578,7 +584,7 @@ Poza indeksami tworzonymi automatycznie przez `PRIMARY KEY` i `UNIQUE`:
 | --- | --- | --- | --- |
 | `ingredients` | `(normalized_name)` | B-tree | Wyszukiwanie i dopasowywanie produktów (#45) |
 | `ingredient_aliases` | `(normalized_name)` | B-tree | Wyszukiwanie po aliasach |
-| `ingredient_sources` | `(ingredient_id)` | B-tree (pokryty przez `UNIQUE (ingredient_id, id)`) | Pobieranie źródeł produktu |
+| `ingredient_sources` | `(ingredient_id)` | B-tree (pokryty przez `UNIQUE (ingredient_id, id, source)`) | Pobieranie źródeł produktu |
 | `ingredient_nutrition` | `(ingredient_source_id)` | B-tree | Powiązanie wartości odżywczych ze źródłem zewnętrznym |
 | `units` | `(dimension)` | B-tree | Filtrowanie po grupie jednostek |
 | `units` | `(dimension) WHERE is_base = TRUE` | Partial UNIQUE | Maks. jedna jednostka bazowa w grupie |

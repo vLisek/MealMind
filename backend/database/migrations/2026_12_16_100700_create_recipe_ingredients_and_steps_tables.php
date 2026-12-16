@@ -55,14 +55,14 @@ return new class extends Migration
             ADD CONSTRAINT recipe_ingredients_ingredient_or_name_check
             CHECK (
                 ingredient_id IS NOT NULL
-                OR (source_ingredient_name IS NOT NULL AND btrim(source_ingredient_name) <> '')
+                OR (source_ingredient_name IS NOT NULL AND source_ingredient_name ~ '[^[:space:]]')
             )
         ");
 
         DB::statement("
             ALTER TABLE recipe_ingredients
             ADD CONSTRAINT recipe_ingredients_source_name_not_blank_check
-            CHECK (source_ingredient_name IS NULL OR btrim(source_ingredient_name) <> '')
+            CHECK (source_ingredient_name IS NULL OR source_ingredient_name ~ '[^[:space:]]')
         ");
 
         DB::statement("
@@ -125,7 +125,7 @@ return new class extends Migration
         DB::statement("
             ALTER TABLE recipe_steps
             ADD CONSTRAINT recipe_steps_instruction_not_blank_check
-            CHECK (btrim(instruction) <> '')
+            CHECK (instruction ~ '[^[:space:]]')
         ");
     }
 
