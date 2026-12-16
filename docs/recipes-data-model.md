@@ -6,9 +6,9 @@ Model rozszerza fundament użytkownika i bezpieczeństwa opisany w
 [core-data-model.md](core-data-model.md), [security-contract.md](security-contract.md)
 oraz [database.md](database.md).
 
-> **Status dokumentu:** kontrakt projektowy (Etap 1 realizacji #44). Po zakończeniu
-> implementacji migracji, modeli i testów dokument zostanie zweryfikowany pod kątem
-> pełnej zgodności z kodem.
+> **Status dokumentu:** zaimplementowany i zweryfikowany model danych M03 (Issue #44).
+> Struktura odpowiada migracjom PostgreSQL 18, modelom Eloquent, fabrykom i testom
+> automatycznym na bazie `mealmind_test`.
 
 ---
 
@@ -530,8 +530,11 @@ integralność jest wyrażona deklaratywnie przez `PRIMARY KEY`, `FOREIGN KEY`, 
 ### Najważniejsze ograniczenia domenowe i techniczne
 
 - **Ochrona `NUMERIC` przed wartościami specjalnymi:** każda kolumna `NUMERIC` ma `CHECK`
-  odrzucający wartości poza zakresem oraz `'NaN'::numeric`, `'Infinity'::numeric` i `'-Infinity'::numeric`
-  (ponieważ w PostgreSQL `'NaN' > 0` oraz `'Infinity' > 0` ewaluują się do `TRUE`).
+  odrzucający wartości spoza zakresu oraz `'NaN'::numeric` (`SQLSTATE 23514`), natomiast
+  `'Infinity'` i `'-Infinity'` są dodatkowo odrzucane przez ograniczenie precyzji typu
+  `NUMERIC(p, s)` (`SQLSTATE 22003`).
+- **Niepuste teksty:** pola nazw, kodów, slugów, aliasów, treści kroków i komentarzy
+  mają ograniczenia `CHECK (btrim(<kolumna>) <> '')`.
 - **Spójność źródła danych żywieniowych:** tabela `ingredient_sources` posiada
   `UNIQUE (ingredient_id, id)`, a `ingredient_nutrition` złożony klucz obcy
   `FOREIGN KEY (ingredient_id, ingredient_source_id) REFERENCES ingredient_sources (ingredient_id, id) ON DELETE NO ACTION`
@@ -542,8 +545,9 @@ integralność jest wyrażona deklaratywnie przez `PRIMARY KEY`, `FOREIGN KEY`, 
   - bezpośrednie usunięcie używanego rekordu `ingredient_sources` jest blokowane (`23503`),
     natomiast usunięcie nieużywanego produktu z `ingredients` kaskadowo usuwa oba powiązane rekordy
     bez naruszenia FK.
-- **Jednostki bazowe:** `CHECK (NOT is_base OR conversion_factor = 1)` oraz częściowy indeks
-  unikalny `UNIQUE (dimension) WHERE is_base = TRUE` (maksymalnie jedna jednostka bazowa w grupie).
+- **Jednostki bazowe:** `CHECK (NOT is_base OR (conversion_factor IS NOT NULL AND conversion_factor = 1))`
+  (odrzuca zarówno wartości różne od `1`, jak i `NULL`) oraz częściowy indeks unikalny
+  `UNIQUE (dimension) WHERE is_base = TRUE` (maksymalnie jedna jednostka bazowa w grupie).
 - **Przeliczniki produktowe:** `UNIQUE (ingredient_id, unit_id)` oraz
   `CHECK (grams_per_unit IS NOT NULL OR milliliters_per_unit IS NOT NULL)`.
 - **Własność i widoczność przepisów:**
@@ -575,6 +579,7 @@ Poza indeksami tworzonymi automatycznie przez `PRIMARY KEY` i `UNIQUE`:
 | `ingredients` | `(normalized_name)` | B-tree | Wyszukiwanie i dopasowywanie produktów (#45) |
 | `ingredient_aliases` | `(normalized_name)` | B-tree | Wyszukiwanie po aliasach |
 | `ingredient_sources` | `(ingredient_id)` | B-tree (pokryty przez `UNIQUE (ingredient_id, id)`) | Pobieranie źródeł produktu |
+| `ingredient_nutrition` | `(ingredient_source_id)` | B-tree | Powiązanie wartości odżywczych ze źródłem zewnętrznym |
 | `units` | `(dimension)` | B-tree | Filtrowanie po grupie jednostek |
 | `units` | `(dimension) WHERE is_base = TRUE` | Partial UNIQUE | Maks. jedna jednostka bazowa w grupie |
 | `unit_aliases` | `(normalized_alias)` | B-tree | Rozpoznawanie oznaczeń jednostek (#46) |
@@ -623,7 +628,9 @@ Fizyczne usuwanie plików z dysku dla `recipe_images` jest odpowiedzialnością 
   (np. `kg = 1000`, `mg = 0.001`, `l = 1000`, `dozen = 12`).
 - Jednostki niejednoznaczne bez uniwersalnego przelicznika mają `conversion_factor = NULL` —
   przeliczenie wymaga wówczas wpisu w `ingredient_unit_conversions`.
-- Przeliczenie między `volume` a `mass` wymaga `ingredients.density_g_per_ml` (nigdy nie zakładamy domyślnej gęstości `1`).
+- Przeliczenie między `volume` a `mass` może wykorzystywać **bezpośredni przelicznik produktowy**
+  z `ingredient_unit_conversions` (np. `grams_per_unit` dla łyżki stołowej konkretnego produktu)
+  albo gęstość produktu `ingredients.density_g_per_ml` (nigdy nie zakładamy domyślnej gęstości `1`).
 - Źródłem prawdy w `recipe_ingredients` są `quantity` i `unit_id`; `normalized_quantity` oraz
   `normalized_unit_id` są wartościami pochodnymi (albo oba wypełnione, albo oba `NULL`).
 
@@ -745,16 +752,21 @@ bez ładowania wszystkich przepisów do pamięci PHP.
 
 ## 18. Fabryki i podstawowe seedery
 
-- Wszystkie nowe encje biznesowe posiadają fabryki Eloquent generujące poprawne rekordy
-  zgodne z ograniczeniami PostgreSQL (w tym stany takie jak `public()`, `private()`, `system()`,
-  `imported()`, `withoutNutrition()`).
-- Podstawowy seeder testowy **`RecipesDataTestSeeder`** (uruchamiany wyłącznie jawnie:
-  `php artisan db:seed --class=RecipesDataTestSeeder`, odporny na ponowne uruchomienie,
-  nienaruszający `DevelopmentUserSeeder` ani istniejących kont) dostarcza minimalny,
-  jawnie oznaczony jako testowy zestaw danych: 3 jednostki bazowe + kilka dodatkowych,
-  kilka produktów (w tym z niekompletnymi danymi i z potwierdzoną wartością `0`),
-  reprezentatywne właściwości dietetyczne, kategorie, tagi oraz zestaw przepisów
-  (publiczny, prywatny, systemowy, niezależna kopia i przepis ze składnikiem spoza katalogu).
+- Wszystkie 17 modeli biznesowych posiada fabryki Eloquent w `backend/database/factories/`
+  generujące poprawne rekordy zgodne z ograniczeniami PostgreSQL (w tym stany `public()`,
+  `private()`, `system()`, `imported()`, `incomplete()`, `withoutNutrition()`, `withNutrition()`,
+  `base()`, `descriptive()`, `unparsed()`, `normalized()`). Fabryki nigdy nie tworzą kont
+  z rolą administratora.
+- Podstawowy seeder testowy **`RecipesDataTestSeeder`** (dozwolony wyłącznie w środowiskach
+  `local` i `testing`, nie wywoływany przez `DatabaseSeeder`) uruchamia się jawnie:
+
+  ```bash
+  docker compose exec backend php artisan db:seed --class=RecipesDataTestSeeder
+  ```
+
+  Seeder jest odporny na ponowne uruchomienie, nie modyfikuje `DevelopmentUserSeeder` ani
+  istniejących kont użytkowników, a wszystkie wartości odżywcze są w nim jawnie oznaczone jako
+  syntetyczne dane testowe (niezweryfikowane względem USDA).
 
 ---
 

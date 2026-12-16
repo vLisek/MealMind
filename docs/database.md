@@ -122,6 +122,11 @@ Issues opisuje [core-data-model.md](core-data-model.md). Migracje dodające
 bez zmian w bazie, jeżeli istnieją konta o kolidujących adresach —
 takie konta należy rozwiązać ręcznie.
 
+Schemat tabel modułu przepisów, katalogu produktów, jednostek miary,
+danych żywieniowych, klasyfikacji dietetycznej oraz ocen i komentarzy
+(M03, Issue #44) wraz z diagramem ERD, ograniczeniami integralności
+i zasadami usuwania danych opisuje [recipes-data-model.md](recipes-data-model.md).
+
 Weryfikacja połączenia i informacji o bazie:
 
 ```bash
