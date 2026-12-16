@@ -51,6 +51,16 @@ zalogowanych, zarządzanie dla administratora oraz komendę
 `php artisan ingredients:import-usda`. Kontrakt i sposób importu opisuje
 [docs/ingredient-catalog.md](../docs/ingredient-catalog.md).
 
+Zaimplementowano wspólny mechanizm jednostek miary, konwersji ilości
+i skalowania porcji (#46) wraz z seederem słownika jednostek:
+
+```powershell
+docker compose exec backend php artisan db:seed --class=UnitSeeder
+```
+
+Kontrakt dla pozostałych modułów opisuje
+[docs/unit-conversion.md](../docs/unit-conversion.md).
+
 Pozostałe funkcjonalności biznesowe należą do kolejnych zadań.
 
 ## Wymagania

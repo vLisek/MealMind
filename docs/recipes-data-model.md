@@ -639,6 +639,10 @@ Fizyczne usuwanie plików z dysku dla `recipe_images` jest odpowiedzialnością 
   albo gęstość produktu `ingredients.density_g_per_ml` (nigdy nie zakładamy domyślnej gęstości `1`).
 - Źródłem prawdy w `recipe_ingredients` są `quantity` i `unit_id`; `normalized_quantity` oraz
   `normalized_unit_id` są wartościami pochodnymi (albo oba wypełnione, albo oba `NULL`).
+  Zawierają ilość w jednostce bazowej tej samej grupy, liczoną tylko ze standardowych przeliczników.
+
+Słownik jednostek, konwersję, normalizację i skalowanie (#46) opisuje
+[unit-conversion.md](unit-conversion.md).
 
 ---
 
@@ -763,6 +767,8 @@ bez ładowania wszystkich przepisów do pamięci PHP.
   `private()`, `system()`, `imported()`, `incomplete()`, `withoutNutrition()`, `withNutrition()`,
   `base()`, `descriptive()`, `unparsed()`, `normalized()`). Fabryki nigdy nie tworzą kont
   z rolą administratora.
+- **`UnitSeeder`** (#46) wpisuje słownik jednostek i aliasów w każdym środowisku; wywołują go
+  `DatabaseSeeder` i `RecipesDataTestSeeder`.
 - Podstawowy seeder testowy **`RecipesDataTestSeeder`** (dozwolony wyłącznie w środowiskach
   `local` i `testing`, nie wywoływany przez `DatabaseSeeder`) uruchamia się jawnie:
 
@@ -805,11 +811,14 @@ poniższe reguły międzyrekordowe należą do logiki biznesowej kolejnych zada�
    `rating BETWEEN 1 AND 5` oraz `UNIQUE (recipe_id, user_id)`; kontrola `recipe.user_id !== user.id`
    i widoczności `public` należy do #53.
 3. **Aktualność `normalized_quantity` (#46, #48):** wartości znormalizowane w `recipe_ingredients`
-   są pochodne i mogą wymagać przeliczenia po zmianie gęstości lub przelicznika produktu;
-   baza nie ogranicza `normalized_unit_id` wyłącznie do jednostek bazowych.
+   są pochodne i nie zależą od danych produktu (tylko od standardowych przeliczników), więc zmiana
+   gęstości lub przelicznika ich nie dezaktualizuje. Po zmianie `quantity` lub `unit_id` wypełnia je
+   `RecipeIngredientNormalizer` ([unit-conversion.md](unit-conversion.md)); baza nie ogranicza
+   `normalized_unit_id` wyłącznie do jednostek bazowych.
 4. **Ciągłość numeracji `position` (#47):** baza wymusza `position > 0` i unikalność w obrębie
    przepisu, nie wymusza braku luk po usunięciu elementu.
 5. **Fizyczne pliki zdjęć (#47, #52):** kaskadowe usunięcie rekordu `recipe_images` nie usuwa
    pliku z Laravel Storage — musi to wykonać serwis aplikacyjny.
-6. **Brak konfliktów `ingredient_unit_conversions` z jednostkami bazowymi (#46):** warstwa
-   konwersji pilnuje, by przeliczniki produktowe nie nadpisywały standardowych przeliczników masy.
+6. **Brak konfliktów `ingredient_unit_conversions` z jednostkami bazowymi (#46):** przelicznik
+   produktowy nie może zastępować standardowego. Pilnuje tego model `IngredientUnitConversion`
+   przy zapisie; zapis z pominięciem zdarzeń modelu serwis konwersji ignoruje.
