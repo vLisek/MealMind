@@ -123,4 +123,12 @@ class User extends Authenticatable
     {
         return $this->role === UserRole::Admin;
     }
+
+    /**
+     * @return HasMany<Recipe, $this>
+     */
+    public function recipes(): HasMany
+    {
+        return $this->hasMany(Recipe::class);
+    }
 }

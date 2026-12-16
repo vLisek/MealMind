@@ -68,4 +68,12 @@ class Ingredient extends Model
     {
         return $this->hasMany(IngredientUnitConversion::class);
     }
+
+    /**
+     * @return HasMany<RecipeIngredient, $this>
+     */
+    public function recipeIngredients(): HasMany
+    {
+        return $this->hasMany(RecipeIngredient::class);
+    }
 }
