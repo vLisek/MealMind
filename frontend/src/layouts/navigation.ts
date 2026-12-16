@@ -55,7 +55,7 @@ export const ADMIN_NAV_ITEMS: readonly NavigationItem[] = [
   {
     label: 'Admin',
     to: '/admin',
-    end: true,
+    end: false,
   },
 ];
 

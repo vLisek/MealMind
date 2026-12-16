@@ -236,3 +236,78 @@ export interface UpdateProfileRequest {
   carbohydrate_target_g?: number | null;
   fat_target_g?: number | null;
 }
+
+/** Where a catalog product comes from, and where its nutrition values come from (#45). */
+export type IngredientOrigin = 'usda_fdc' | 'manual';
+
+/** Completeness of the four nutrition values, derived by the backend. */
+export type NutritionStatus = 'complete' | 'partial' | 'missing';
+
+export type IngredientAliasLocale = 'pl' | 'en';
+
+export interface IngredientAlias {
+  name: string;
+  locale: IngredientAliasLocale | null;
+}
+
+/** Values per 100 g as decimal strings. `null` means unknown, which is not zero. */
+export interface IngredientNutrition {
+  energy_kcal: string | null;
+  protein_g: string | null;
+  carbohydrates_g: string | null;
+  fat_g: string | null;
+}
+
+/** List item of `GET /api/admin/ingredients`. */
+export interface Ingredient {
+  id: number;
+  name: string;
+  aliases: IngredientAlias[];
+  is_active: boolean;
+  origin: IngredientOrigin;
+  nutrition_source: IngredientOrigin | null;
+  nutrition: IngredientNutrition | null;
+  nutrition_status: NutritionStatus;
+}
+
+export interface IngredientSource {
+  source: string;
+  external_id: string;
+  source_name: string | null;
+  source_version: string | null;
+  source_updated_at: string | null;
+  imported_at: string | null;
+}
+
+/** `data` payload returned by the administrator detail endpoint. */
+export interface AdminIngredientDetail extends Ingredient {
+  description: string | null;
+  density_g_per_ml: string | null;
+  created_at: string;
+  updated_at: string;
+  sources: IngredientSource[];
+}
+
+/** `data` payload returned by the catalog list endpoints. */
+export interface IngredientListPayload {
+  items: Ingredient[];
+  pagination: {
+    page: number;
+    per_page: number;
+    total: number;
+    last_page: number;
+  };
+}
+
+export type IngredientSort = 'name' | 'created_at' | 'updated_at';
+
+/** Query parameters of `GET /api/admin/ingredients`; omitted ones are not sent. */
+export interface AdminIngredientListQuery {
+  q?: string;
+  page?: number;
+  sort?: IngredientSort;
+  direction?: 'asc' | 'desc';
+  nutrition_status?: NutritionStatus;
+  is_active?: 'true' | 'false';
+  source?: IngredientOrigin;
+}
