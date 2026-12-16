@@ -75,7 +75,7 @@ use OpenApi\Spec as OA;
     name: 'source',
     in: 'query',
     required: false,
-    description: 'Pochodzenie produktu (tylko administrator), niezależne od bieżącego źródła wartości odżywczych.',
+    description: 'Powiązane źródło (tylko administrator), niezależne od bieżącego źródła wartości odżywczych: usda_fdc zwraca produkty powiązane z USDA (także gdy origin wskazuje inne źródło), manual produkty bez źródeł zewnętrznych.',
     schema: new OA\Schema(type: 'string', enum: ['usda_fdc', 'manual'])
 )]
 final class IngredientParameters {}

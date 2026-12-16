@@ -255,11 +255,18 @@ Element listy:
 }
 ```
 
-`origin` to pochodzenie produktu (`usda_fdc` albo `manual`; dane zapisane poza
-katalogiem, np. przez `RecipesDataTestSeeder`, mogą mieć inny identyfikator,
-który API zwraca bez zmian — klient nie może zakładać zamkniętej listy), a
-`nutrition_source` — bieżące źródło wartości odżywczych (`null`, gdy brak
-rekordu; wtedy `nutrition` też jest `null`).
+Produkt może mieć wiele źródeł. `origin` i `nutrition_source` opisują różne
+rzeczy:
+
+- `origin` — pierwsze źródło zewnętrzne produktu według ID albo `manual`, gdy
+  produkt nie ma źródeł. Nie oznacza, że źródło jest tylko jedno; pełną listę
+  (`sources`) zwracają szczegóły administratora.
+- `nutrition_source` — bieżące źródło wartości odżywczych (`null`, gdy brak
+  rekordu; wtedy `nutrition` też jest `null`).
+
+Katalog zapisuje identyfikatory `usda_fdc` i `manual`, ale dane zapisane poza
+nim (np. przez `RecipesDataTestSeeder`) mogą mieć inne. API zwraca je bez zmian,
+więc klient nie może zakładać zamkniętej listy.
 
 Szczegóły (`/{ingredient}`) dodają `description`, `density_g_per_ml`
 (ciąg z 6 miejscami lub `null`), `created_at` i `updated_at`. Szczegóły
@@ -305,14 +312,19 @@ zmienia znaczników czasu ani źródła żywienia.
 ### 6.2. Ustalenia dla #46–#52
 
 - Wartości dziesiętne w żądaniach i odpowiedziach to tekst z kropką, w
-  precyzji modelu #44. Nadmiarowe miejsca po przecinku w żądaniu: 422. Nie
-  dotyczy to identyfikatorów, liczników ani paginacji.
+  precyzji modelu #44: 4 miejsca dla wartości odżywczych, 6 dla gęstości.
+  Dodatkowe końcowe zera są dozwolone (`"1.500000"` przy skali 4), przekroczenie
+  rzeczywistej precyzji (`"1.12345"`) daje 422 — nic nie jest zaokrąglane.
+  `"0"` to zero, `null` to brak danych. Nie dotyczy to identyfikatorów,
+  liczników ani paginacji.
 - Źródło żywienia zmienia się na `manual` tylko przy rzeczywistej zmianie
   wartości, porównywanej liczbowo (`12.5` = `12.5000`; `null` i `0` to różne
   wartości). Wtedy `ingredient_source_id = null`, a wpis w `ingredient_sources`
   zostaje.
-- Filtr `source` oznacza pochodzenie produktu, niezależnie od bieżącego źródła
-  żywienia; API i interfejs pokazują obie informacje osobno.
+- Filtr `source` dotyczy powiązanych źródeł, niezależnie od bieżącego źródła
+  żywienia: `usda_fdc` znajduje każdy produkt powiązany z USDA (także taki,
+  którego `origin` wskazuje inne źródło), a `manual` — produkty bez źródeł
+  zewnętrznych. API i interfejs pokazują pochodzenie i źródło żywienia osobno.
 - `q`: wszystkie słowa muszą wystąpić w jednej znormalizowanej nazwie głównej
   albo w jednym aliasie. Bez duplikatów i bez utożsamiania produktów.
 - Nieznane parametry listy: 422.

@@ -96,7 +96,7 @@ class IngredientWriteApiTest extends TestCase
     public static function invalidPayloads(): array
     {
         return [
-            'missing name' => [[], 'name'],
+            'missing name' => [['is_active' => true], 'name'],
             'null name' => [['name' => null], 'name'],
             'empty name' => [['name' => ''], 'name'],
             'invisible name' => [['name' => "\u{200B}\u{00A0}"], 'name'],
@@ -164,6 +164,78 @@ class IngredientWriteApiTest extends TestCase
         $this->assertSame(0, Ingredient::query()->count());
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function nonObjectBodies(): array
+    {
+        return [
+            'empty array' => ['[]'],
+            'list of objects' => ['[{"name":"B"}]'],
+            'string' => ['"name"'],
+            'number' => ['1'],
+            'boolean' => ['true'],
+            'null' => ['null'],
+        ];
+    }
+
+    #[DataProvider('nonObjectBodies')]
+    public function test_a_body_that_is_not_an_object_is_rejected(string $body): void
+    {
+        $ingredient = $this->imported();
+        $before = $this->snapshot();
+
+        foreach ([['POST', ''], ['PATCH', "/{$ingredient->id}"]] as [$method, $path]) {
+            $this->raw($method, "/api/admin/ingredients{$path}", $body)
+                ->assertStatus(422)
+                ->assertJsonPath('error.code', 'validation_failed')
+                ->assertJsonStructure(['error' => ['details' => ['body']]]);
+        }
+
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    public function test_an_empty_object_is_a_patch_without_changes(): void
+    {
+        $ingredient = $this->imported();
+        $before = $this->snapshot();
+        $this->travel(1)->days();
+
+        $this->raw('PATCH', "/api/admin/ingredients/{$ingredient->id}", '{}')->assertOk();
+
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    /**
+     * @return array<string, array{string|null, string|null}>
+     */
+    public static function precisionContract(): array
+    {
+        return [
+            'extra trailing zeros' => ['1.500000', '1.5000'],
+            'exactly the scale' => ['1.1234', '1.1234'],
+            'zero' => ['0', '0.0000'],
+            'no data' => [null, null],
+        ];
+    }
+
+    #[DataProvider('precisionContract')]
+    public function test_decimals_keep_the_precision_contract(?string $sent, ?string $stored): void
+    {
+        $this->create(['name' => 'A', 'nutrition' => ['fat_g' => $sent]])
+            ->assertStatus(201)
+            ->assertJsonPath('data.nutrition.fat_g', $stored);
+    }
+
+    public function test_more_precision_than_the_scale_is_rejected_without_rounding(): void
+    {
+        $this->create(['name' => 'A', 'nutrition' => ['fat_g' => '1.12345']])
+            ->assertStatus(422)
+            ->assertJsonStructure(['error' => ['details' => ['nutrition.fat_g']]]);
+
+        $this->assertSame(0, Ingredient::query()->count());
+    }
+
     public function test_patch_changes_only_the_given_fields(): void
     {
         $id = $this->create([
@@ -174,7 +246,9 @@ class IngredientWriteApiTest extends TestCase
             'nutrition' => ['fat_g' => '100'],
         ])->json('data.id');
 
-        $this->patch_as($id, [])->assertOk()->assertJsonPath('data.description', 'Opis');
+        $this->raw('PATCH', "/api/admin/ingredients/{$id}", '{}')
+            ->assertOk()
+            ->assertJsonPath('data.description', 'Opis');
 
         $this->patch_as($id, ['is_active' => false])
             ->assertOk()

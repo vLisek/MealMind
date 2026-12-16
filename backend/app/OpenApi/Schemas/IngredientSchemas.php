@@ -44,7 +44,7 @@ use OpenApi\Spec as OA;
         'is_active' => new OA\Schema(type: 'boolean', example: true),
         'origin' => new OA\Schema(
             type: 'string',
-            description: 'Pochodzenie produktu: usda_fdc, manual albo identyfikator innego źródła zapisanego w bazie.',
+            description: 'Pochodzenie produktu: pierwsze źródło zewnętrzne według ID (usda_fdc albo identyfikator innego źródła) lub manual, gdy produkt nie ma źródeł. Nie oznacza, że źródło jest jedyne; pełną listę zwracają szczegóły administratora.',
             example: 'usda_fdc'
         ),
         'nutrition_source' => new OA\Schema(
@@ -187,7 +187,7 @@ use OpenApi\Spec as OA;
     component: 'IngredientNutritionInput',
     type: ['object', 'null'],
     additionalProperties: false,
-    description: 'Wartości na 100 g jako ciągi dziesiętne z kropką (maks. 4 miejsca znaczące po przecinku). Liczby JSON są odrzucane.',
+    description: 'Wartości na 100 g jako ciągi dziesiętne z kropką (maks. 4 miejsca znaczące po przecinku; dodatkowe końcowe zera są dozwolone, nic nie jest zaokrąglane). Liczby JSON są odrzucane.',
     properties: [
         'energy_kcal' => new OA\Schema(
             type: ['string', 'null'],
@@ -238,7 +238,7 @@ use OpenApi\Spec as OA;
         'density_g_per_ml' => new OA\Schema(
             type: ['string', 'null'],
             pattern: '^[0-9]+(\.[0-9]{1,6}0*)?$',
-            description: 'Gęstość w g/ml: ciąg dziesiętny większy od zera, mniejszy od 1000000, maks. 6 miejsc po przecinku.',
+            description: 'Gęstość w g/ml: ciąg dziesiętny większy od zera, mniejszy od 1000000, maks. 6 miejsc po przecinku (dodatkowe końcowe zera dozwolone, bez zaokrąglania).',
             example: '0.911'
         ),
         'is_active' => new OA\Schema(type: 'boolean', default: true),
@@ -271,7 +271,7 @@ use OpenApi\Spec as OA;
         'density_g_per_ml' => new OA\Schema(
             type: ['string', 'null'],
             pattern: '^[0-9]+(\.[0-9]{1,6}0*)?$',
-            description: 'Gęstość w g/ml: większa od zera, mniejsza od 1000000, maks. 6 miejsc po przecinku.'
+            description: 'Gęstość w g/ml: większa od zera, mniejsza od 1000000, maks. 6 miejsc po przecinku (dodatkowe końcowe zera dozwolone, bez zaokrąglania).'
         ),
         'is_active' => new OA\Schema(type: 'boolean'),
         'aliases' => new OA\Schema(

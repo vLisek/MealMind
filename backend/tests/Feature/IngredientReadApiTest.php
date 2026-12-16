@@ -177,6 +177,26 @@ class IngredientReadApiTest extends TestCase
         );
     }
 
+    public function test_a_product_with_several_sources_keeps_the_first_one_as_origin(): void
+    {
+        $id = $this->ingredient('Butter', nutrition: ['fat_g' => '1'])->id;
+        IngredientSource::factory()->create(['ingredient_id' => $id, 'source' => 'other_source']);
+        IngredientSource::factory()->create(['ingredient_id' => $id, 'source' => 'usda_fdc']);
+
+        $response = $this->get_as($this->admin, '/api/admin/ingredients?source=usda_fdc');
+        $this->assertSame([$id], $this->ids($response));
+        $response->assertJsonPath('data.items.0.origin', 'other_source')
+            ->assertJsonPath('data.items.0.nutrition_source', 'manual');
+
+        $this->assertSame([], $this->ids($this->get_as($this->admin, '/api/admin/ingredients?source=manual')));
+
+        $this->get_as($this->admin, "/api/admin/ingredients/{$id}")
+            ->assertOk()
+            ->assertJsonPath('data.origin', 'other_source')
+            ->assertJsonPath('data.sources.0.source', 'other_source')
+            ->assertJsonPath('data.sources.1.source', 'usda_fdc');
+    }
+
     public function test_search_matches_all_words_within_one_name_without_duplicates(): void
     {
         $milk = $this->ingredient('Milk, whole', aliases: ['Mleko pełne', 'Mleko tłuste pełne']);

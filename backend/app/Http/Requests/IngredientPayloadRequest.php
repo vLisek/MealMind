@@ -87,11 +87,6 @@ abstract class IngredientPayloadRequest extends FormRequest
             throw new BadRequestHttpException('The request body contains invalid JSON.');
         }
 
-        // `[]` is how an empty PHP array is serialized by the test helpers.
-        if ($body === []) {
-            $body = new stdClass;
-        }
-
         if (! $body instanceof stdClass) {
             $this->fail('body', 'The request body must be a JSON object.');
 

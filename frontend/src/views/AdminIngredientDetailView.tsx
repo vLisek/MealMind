@@ -85,19 +85,26 @@ function Details({ data }: { data: AdminIngredientDetail }) {
         {data.sources.length === 0 ? (
           <p className="catalog-summary">Produkt dodany ręcznie, bez zewnętrznego źródła.</p>
         ) : (
-          data.sources.map((source) => (
-            <Facts
-              key={`${source.source}:${source.external_id}`}
-              items={[
-                ['Źródło', originLabel(source.source)],
-                ['Identyfikator zewnętrzny', source.external_id],
-                ['Nazwa w źródle', source.source_name ?? NO_DATA],
-                ['Wydanie', source.source_version ?? NO_DATA],
-                ['Data aktualizacji w źródle', formatDateTime(source.source_updated_at)],
-                ['Zaimportowano', formatDateTime(source.imported_at)],
-              ]}
-            />
-          ))
+          <>
+            {data.sources.length > 1 && (
+              <p className="catalog-summary">
+                Produkt ma kilka źródeł. Jako pochodzenie pokazywane jest pierwsze z nich.
+              </p>
+            )}
+            {data.sources.map((source) => (
+              <Facts
+                key={`${source.source}:${source.external_id}`}
+                items={[
+                  ['Źródło', originLabel(source.source)],
+                  ['Identyfikator zewnętrzny', source.external_id],
+                  ['Nazwa w źródle', source.source_name ?? NO_DATA],
+                  ['Wydanie', source.source_version ?? NO_DATA],
+                  ['Data aktualizacji w źródle', formatDateTime(source.source_updated_at)],
+                  ['Zaimportowano', formatDateTime(source.imported_at)],
+                ]}
+              />
+            ))}
+          </>
         )}
       </Card>
     </>

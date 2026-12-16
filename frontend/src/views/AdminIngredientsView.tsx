@@ -91,7 +91,7 @@ function ResultList({ data, search }: { data: IngredientListPayload; search: str
             >
               {item.is_active ? 'Aktywny' : 'Nieaktywny'}
             </li>
-            <li className="catalog-badge">Źródło: {originLabel(item.origin)}</li>
+            <li className="catalog-badge">Pochodzenie: {originLabel(item.origin)}</li>
             <li className="catalog-badge">
               Wartości: {NUTRITION_STATUS_LABELS[item.nutrition_status]}
             </li>
@@ -316,7 +316,7 @@ export function AdminIngredientsView() {
             onChange={(value) => updateParams({ is_active: value })}
           />
           <FilterSelect
-            label="Źródło"
+            label="Powiązane źródło"
             value={query.source ?? ''}
             options={toOptions(ORIGIN_LABELS)}
             onChange={(value) => updateParams({ source: value })}

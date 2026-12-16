@@ -128,7 +128,7 @@ describe('catalog client and helpers', () => {
     );
     renderAt('/admin/ingredients');
 
-    expect(await screen.findByText('Źródło: synthetic_test_source')).toBeInTheDocument();
+    expect(await screen.findByText('Pochodzenie: synthetic_test_source')).toBeInTheDocument();
   });
 
   it('rejects responses that do not match the contract', async () => {
@@ -167,7 +167,7 @@ describe('AdminIngredientsView', () => {
     expect(await screen.findByRole('link', { name: 'Butter, salted' })).toBeInTheDocument();
     expect(screen.getByText('Inne nazwy: Masło solone')).toBeInTheDocument();
     expect(screen.getByText('Nieaktywny')).toBeInTheDocument();
-    expect(screen.getByText('Źródło: Ręczne')).toBeInTheDocument();
+    expect(screen.getByText('Pochodzenie: Ręczne')).toBeInTheDocument();
     expect(screen.getByText('Wartości: Częściowe')).toBeInTheDocument();
   });
 
@@ -241,7 +241,7 @@ describe('AdminIngredientsView', () => {
     );
     renderAt('/admin/ingredients');
 
-    fireEvent.change(screen.getByLabelText('Źródło'), { target: { value: 'manual' } });
+    fireEvent.change(screen.getByLabelText('Powiązane źródło'), { target: { value: 'manual' } });
     await screen.findByRole('link', { name: 'Salt' });
     finishOld(list([BUTTER]));
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -274,6 +274,26 @@ describe('AdminIngredientDetailView', () => {
     expect(screen.getByText('0,85 g /100 g')).toBeInTheDocument();
     expect(screen.getByText('Tłuszcz').nextElementSibling).toHaveTextContent('Brak danych');
     expect(screen.getByText('0,911 g/ml')).toBeInTheDocument();
+    expect(screen.getByText('173410')).toBeInTheDocument();
+  });
+
+  it('lists every source of a product and does not present the origin as the only one', async () => {
+    mockFetch(() =>
+      json({
+        data: {
+          ...BUTTER_DETAIL,
+          origin: 'synthetic_test_source',
+          sources: [
+            { ...BUTTER_DETAIL.sources[0], source: 'synthetic_test_source', external_id: 'T-1' },
+            ...BUTTER_DETAIL.sources,
+          ],
+        },
+      }),
+    );
+    renderAt('/admin/ingredients/1');
+
+    expect(await screen.findByText(/Produkt ma kilka źródeł/)).toBeInTheDocument();
+    expect(screen.getByText('T-1')).toBeInTheDocument();
     expect(screen.getByText('173410')).toBeInTheDocument();
   });
 
