@@ -16,6 +16,10 @@ Projekt łączy klasyczne funkcjonalności aplikacji internetowej z uczeniem mas
 - **Application Shell, Design System i motywy (#28):** responsywny szkielet aplikacji, zestaw współdzielonych komponentów UI oraz obsługa motywów `light`, `dark` i `system`.
 - **Dokumentacja REST API (#27, #30):** specyfikacja OpenAPI 3.1.0 dla 18 operacji API, Swagger UI pod `/api-docs` (środowisko lokalne) oraz automatyczna walidacja specyfikacji w CI.
 
+## M03 — Recipes & Data (w toku)
+
+- **Katalog produktów i dane żywieniowe (#45):** centralny katalog z nazwami alternatywnymi i wartościami na 100 g, powtarzalny import USDA FoodData Central SR Legacy, API z wyszukiwaniem i filtrami oraz panel administratora `/admin/ingredients`. Szczegóły: [docs/ingredient-catalog.md](docs/ingredient-catalog.md).
+
 ## Planowane funkcjonalności
 
 ### Książka kucharska
@@ -272,6 +276,8 @@ Szczegółowe informacje znajdują się w [dokumentacji bazy danych](docs/databa
 - [Komunikacja frontend–backend](docs/service-communication.md)
 - [Design System i Application Shell](docs/design-system.md)
 - [Model danych użytkownika i profilu](docs/core-data-model.md)
+- [Model danych przepisów (M03)](docs/recipes-data-model.md)
+- [Katalog produktów i import USDA](docs/ingredient-catalog.md)
 - [Kontrakt bezpieczeństwa M02](docs/security-contract.md)
 - [Dokumentacja OpenAPI i Swagger UI](docs/openapi.md)
 - [Raport weryfikacji środowiska deweloperskiego (M01)](docs/development-environment-verification.md)

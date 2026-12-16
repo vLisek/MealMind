@@ -237,6 +237,13 @@ preferencjami żywieniowymi:
   odnowienie access JWT w tej samej sesji nie resetuje formularza. Dane
   profilu nie są zapisywane w `localStorage` ani `sessionStorage`.
 
+## Katalog produktów (#45)
+
+Administrator zarządza katalogiem pod `/admin/ingredients` (lista, szczegóły,
+dodawanie, edycja, usuwanie). Klient API: `src/services/ingredientsApi.ts`,
+logika formularza i współdzielone elementy: `src/ingredients/`. Kontrakt
+endpointów: [docs/ingredient-catalog.md](../docs/ingredient-catalog.md).
+
 ## Zadanie asynchroniczne (demo)
 
 Sekcja „Zadanie asynchroniczne (demo)” na stronie głównej demonstruje
