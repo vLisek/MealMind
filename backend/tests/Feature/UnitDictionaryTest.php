@@ -153,6 +153,22 @@ class UnitDictionaryTest extends TestCase
         $this->assertTrue(app(UnitResolver::class)->resolve('cup', MeasurementSystem::Imperial)->isAmbiguous());
     }
 
+    public function test_deactivating_a_unit_does_not_decide_an_ambiguous_label(): void
+    {
+        $this->seed(UnitSeeder::class);
+        Unit::query()->where('code', 'cup_metric')->update(['is_active' => false]);
+        $resolver = app(UnitResolver::class);
+
+        foreach ([null, MeasurementSystem::Metric] as $system) {
+            $resolution = $resolver->resolve('cup', $system);
+
+            $this->assertTrue($resolution->isAmbiguous());
+            $this->assertSame(['cup_us'], array_column($resolution->candidates, 'code'));
+        }
+
+        $this->assertSame('cup_us', $resolver->resolve('cup', MeasurementSystem::UsCustomary)->unit?->code);
+    }
+
     public function test_unknown_blank_and_inactive_labels_are_not_resolved(): void
     {
         $this->seed(UnitSeeder::class);

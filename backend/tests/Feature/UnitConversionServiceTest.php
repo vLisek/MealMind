@@ -18,6 +18,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Tests\TestCase;
 
 class UnitConversionServiceTest extends TestCase
@@ -255,6 +256,17 @@ class UnitConversionServiceTest extends TestCase
 
         $this->assertSame('1111.111111', $this->convert('1', 'kg', 'ml', $oil)->quantity);
         Log::shouldHaveReceived('warning')->once();
+    }
+
+    public function test_a_missing_dictionary_is_a_server_error_not_a_missing_resource(): void
+    {
+        $gram = $this->unit('g');
+        DB::table('units')->where('is_base', true)->update(['is_base' => false]);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('UnitSeeder');
+
+        $this->service()->toGrams('1', $gram);
     }
 
     private function service(): UnitConversionService

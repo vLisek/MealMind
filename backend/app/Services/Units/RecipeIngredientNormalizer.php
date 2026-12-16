@@ -3,6 +3,7 @@
 namespace App\Services\Units;
 
 use App\Enums\ConversionFailure;
+use App\Enums\UnitDimension;
 use App\Exceptions\Ingredients\InvalidDecimalValue;
 use App\Models\RecipeIngredient;
 use App\Models\Unit;
@@ -39,10 +40,7 @@ final class RecipeIngredientNormalizer
         }
 
         $unit = $ingredient->unit_id === null ? null : Unit::query()->findOrFail($ingredient->unit_id);
-        $base = Unit::query()
-            ->where('dimension', $unit?->dimension->value ?? 'mass')
-            ->where('is_base', true)
-            ->firstOrFail();
+        $base = BaseUnits::of($unit?->dimension ?? UnitDimension::Mass);
 
         $result = $this->conversions->convert($quantity === null ? null : (string) $quantity, $unit, $base);
 

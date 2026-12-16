@@ -24,15 +24,17 @@ final class UnitResolver
             return new UnitResolution([], null);
         }
 
-        $candidates = Unit::query()
-            ->where('is_active', true)
+        // Inactive units still make a label ambiguous: switching one off must not
+        // silently decide what the label means.
+        $matches = Unit::query()
             ->whereHas('aliases', fn ($aliases) => $aliases->where('normalized_alias', $normalized))
             ->orderBy('id')
-            ->get()
-            ->all();
+            ->get();
 
-        if (count($candidates) === 1) {
-            return new UnitResolution($candidates, $candidates[0]);
+        $candidates = $matches->where('is_active', true)->values()->all();
+
+        if ($matches->count() === 1) {
+            return new UnitResolution($candidates, $candidates[0] ?? null);
         }
 
         if ($system === null) {

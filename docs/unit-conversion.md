@@ -118,7 +118,8 @@ a `lyzka` = `łyżka`.
 Dla `tsp`, `teaspoon(s)`, `tbsp`, `tablespoon(s)`, `cup(s)`, `fl oz` i
 `fluid ounce(s)` kontekstem jest system miar: `Metric`, `UsCustomary` albo
 `Imperial`. Bez niego, lub gdy system nie ma takiej jednostki (np. `cup` +
-`Imperial`), wynik pozostaje niejednoznaczny. Resolver nigdy sam nie wybiera.
+`Imperial`), wynik pozostaje niejednoznaczny. Resolver nigdy sam nie wybiera. Dezaktywacja jednej z jednostek też nie rozstrzyga
+oznaczenia.
 Parsowanie całych opisów („2 cups flour”) nie należy do #46.
 
 ## 4. Konwersja

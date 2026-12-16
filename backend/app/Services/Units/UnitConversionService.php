@@ -137,10 +137,7 @@ final class UnitConversionService
         ?Unit $unit,
         ?Ingredient $ingredient = null,
     ): ConversionResult {
-        $this->gram ??= Unit::query()
-            ->where('dimension', UnitDimension::Mass->value)
-            ->where('is_base', true)
-            ->firstOrFail();
+        $this->gram ??= BaseUnits::of(UnitDimension::Mass);
 
         return $this->convert($quantity, $unit, $this->gram, $ingredient);
     }
