@@ -3,7 +3,7 @@
 > **Status: wersja robocza.** Zaimplementowane są: normalizacja nazw, walidacja
 > wartości liczbowych, kompletność, wyszukiwanie dokładnych kandydatów i import
 > USDA, REST API (odczyt i zapis) i jego dokumentacja OpenAPI
-> ([openapi.md](openapi.md)). Panel administracyjny jeszcze nie istnieje.
+> ([openapi.md](openapi.md)) oraz panel administracyjny (`/admin/ingredients`).
 > Model danych:
 > [recipes-data-model.md](recipes-data-model.md).
 
@@ -317,3 +317,50 @@ zmienia znaczników czasu ani źródła żywienia.
 - Nazwa identyczna po polsku i angielsku: alias z `locale = null`.
 - Preferowana jest dezaktywacja; usunięcie jest dopuszczalne, jeśli pozwala na
   to integralność danych.
+
+## 7. Wynik rzeczywistego importu
+
+Wykonany 2026-12-16 na lokalnym środowisku deweloperskim (Docker Compose na
+Windows 11, PHP 8.5.13, PostgreSQL 18.7), na pustym katalogu. Sumy SHA-256
+trzech plików CSV w kontenerze były zgodne z sekcją 1.1.
+
+| Przebieg | Wynik | Czas importu |
+| --- | --- | --- |
+| `--dry-run` | 7793 nowe, 0 błędnych, nic nie zapisano | 3,1 s |
+| pierwszy import | 7793 nowe, 0 błędnych, 0 niekompletnych | 26,3 s |
+| ponowny import | 7793 niezmienione | 23,8 s |
+
+Po obu importach: po 7793 wiersze w `ingredients`, `ingredient_sources`
+i `ingredient_nutrition`, 7793 różne pary (`source`, `external_id`), a żaden
+produkt nie miał zmienionego `updated_at`.
+
+Na jednym produkcie (`fdc_id` 173410) sprawdzono też warstwą serwisu, bez HTTP:
+
+- po dodaniu aliasu „Masło solone” i ręcznej zmianie tłuszczu import zgłosił
+  `Manual nutrition protected: 1` i zachował oba wpisy;
+- produkt był wyszukiwany przez `masło solone`, `maslo` i `SOLONE masło`;
+- po usunięciu kolejny import utworzył go ponownie z nowym ID i danymi USDA.
+
+### 7.1. Zapytania listy
+
+`IngredientSearch` na 7793 produktach, pojedynczy pomiar:
+
+| Przypadek | Wyników | Zapytań | Czas SQL |
+| --- | --- | --- | --- |
+| domyślna lista | 7793 | 5 | 2,6 ms |
+| ostatnia strona (390) | 7793 | 5 | 14,8 ms |
+| `q=butter` | 155 | 5 | 3,8 ms |
+| `q=chicken raw` | 51 | 5 | 6,1 ms |
+| brak wyników | 0 | 1 | 1,2 ms |
+| `nutrition_status=complete` | 7793 | 5 | 3,6 ms |
+| sortowanie po `updated_at`, 100 na stronę | 7793 | 5 | 3,5 ms |
+
+Liczba zapytań nie zależy od rozmiaru strony, więc nie ma N+1. Dodatkowe
+indeksy nie są potrzebne przy tym rozmiarze katalogu.
+
+### 7.2. Znane ograniczenia
+
+- Nazwy z USDA są tylko angielskie; polskie aliasy dodaje się ręcznie, więc
+  zaraz po imporcie polskie wyszukiwanie nie znajduje produktów.
+- W tym wydaniu każdy produkt ma komplet czterech wartości; dane częściowe
+  i brakujące pojawiają się dopiero przy produktach ręcznych.
