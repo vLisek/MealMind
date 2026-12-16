@@ -6,6 +6,9 @@ wprowadzone w Issue #26 oraz docelowy
 model danych całego M02 (Core & Security).
 Kontrakt bezpieczeństwa opisuje osobny dokument:
 [security-contract.md](security-contract.md).
+Model danych biznesowych M03 (przepisy, produkty spożywcze, jednostki,
+żywienie, klasyfikacja dietetyczna, oceny i komentarze — #44) opisuje
+[recipes-data-model.md](recipes-data-model.md).
 
 > **Stan implementacji.** Sekcje „Aktualny model” opisują schemat bazy
 > danych zaimplementowany w migracjach z #22, #23, #24 i #26.
@@ -24,6 +27,7 @@ Kontrakt bezpieczeństwa opisuje osobny dokument:
 6. [Podział odpowiedzialności za migracje](#podział-odpowiedzialności-za-migracje)
 7. [Fabryki i seedery](#fabryki-i-seedery)
 8. [Decyzje i ograniczenia](#decyzje-i-ograniczenia)
+
 
 ## Użytkownik (`users`)
 
@@ -116,6 +120,8 @@ znaków spoza ASCII.
   są usuwane ani scalane automatycznie — wymagają ręcznej decyzji.
 - Zgodność reguły PHP w modelu i w migracji pilnuje test
   (`UserMigrationTest::test_migration_and_model_normalize_emails_identically`).
+
+W ramach M03 (#44) model `User` został rozszerzony o relacje `recipes()`, `recipeRatings()` oraz `recipeComments()` (`ON DELETE CASCADE`, bez modyfikacji istniejących relacji M02) — szczegóły w [recipes-data-model.md](recipes-data-model.md).
 
 ## Profil (`user_profiles`)
 
@@ -606,8 +612,9 @@ istniejących kont oraz `DevelopmentUserSeeder`.
   PostgreSQL opisują ten sam, jawny format (ASCII bez białych znaków i
   wielkich liter) i nie zależą od kolacji bazy — patrz
   [Normalizacja adresów e-mail](#normalizacja-adresów-e-mail).
-- Schemat nie zawiera jeszcze struktur Meal Planner, Recipes ani ML
-  (poza zakresem #22).
+- Struktury Recipes & Data zostały dodane w ramach M03 (#44, patrz
+  [recipes-data-model.md](recipes-data-model.md)); schemat nie zawiera
+  jeszcze struktur Meal Planner ani ML.
 - `down()` migracji `users` nie przywraca pierwotnej postaci adresów
   e-mail (normalizacja jest jednokierunkowa).
 - Kolumny `created_at` / `updated_at` w `user_profiles` są `NOT NULL` bez

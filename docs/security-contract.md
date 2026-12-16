@@ -2,7 +2,9 @@
 
 Dokument jest samodzielnym źródłem informacji o zatwierdzonych decyzjach
 bezpieczeństwa dla M02 (Core & Security). Model danych opisuje
-[core-data-model.md](core-data-model.md).
+[core-data-model.md](core-data-model.md). Model danych biznesowych M03
+(przepisy, katalog produktów, własność `user`/`system` i zasady mass
+assignment) opisuje [recipes-data-model.md](recipes-data-model.md).
 
 > **Jak czytać ten dokument.** Kontrakt opisuje docelowy stan M02
 > oraz aktualny stan jego implementacji.
@@ -315,6 +317,15 @@ własności.
   historyczne zadania.
 - Ograniczenie nadużyć kolejki w #24 to wyłącznie limit żądań. Limit
   liczby jednocześnie aktywnych zadań na użytkownika nie został wprowadzony.
+
+**Rozszerzenie na zasoby M03 (#44):** zasady własności przepisów
+użytkowników (`owner_type = 'user'`, `user_id NOT NULL`), przepisów
+systemowych (`owner_type = 'system'`, `user_id IS NULL`, wyłącznie
+`visibility = 'public'`), niezależnych kopii, widoczności zdjęć oraz
+ochrony pól własności przed mass assignment określa
+[recipes-data-model.md](recipes-data-model.md#13-własność-widoczność-i-bezpieczeństwo-mass-assignment).
+Właściwe Policies i Gates dla endpointów M03 są implementowane w zadaniach
+#45, #47, #50, #52 i #53 bez wprowadzania globalnego `Gate::before`.
 
 ## Resetowanie hasła (#25)
 

@@ -20,6 +20,12 @@ trait AssertsDatabaseRejections
     /** NOT NULL violation. */
     protected const SQLSTATE_NOT_NULL_VIOLATION = '23502';
 
+    /** RESTRICT violation (ON DELETE / ON UPDATE RESTRICT). */
+    protected const SQLSTATE_RESTRICT_VIOLATION = '23001';
+
+    /** Numeric value out of range (e.g. Infinity in bounded NUMERIC). */
+    protected const SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE = '22003';
+
     /**
      * Assert that PostgreSQL rejects the given operation with the expected SQLSTATE.
      *
