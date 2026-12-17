@@ -19,7 +19,7 @@ class IngredientUnitConversionFactory extends Factory
     {
         return [
             'ingredient_id' => Ingredient::factory(),
-            'unit_id' => Unit::factory(),
+            'unit_id' => Unit::factory()->countDimension()->withoutConversionFactor(),
             'grams_per_unit' => '55.000000',
             'milliliters_per_unit' => null,
             'source' => 'synthetic_test_data',

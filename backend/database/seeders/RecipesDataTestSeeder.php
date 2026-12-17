@@ -7,7 +7,6 @@ use App\Enums\DietaryPropertyType;
 use App\Enums\RecipeOwnerType;
 use App\Enums\RecipeSource;
 use App\Enums\RecipeVisibility;
-use App\Enums\UnitDimension;
 use App\Enums\UserRole;
 use App\Models\DietaryProperty;
 use App\Models\Ingredient;
@@ -95,52 +94,9 @@ class RecipesDataTestSeeder extends Seeder
      */
     private function seedUnits(): array
     {
-        $definitions = [
-            ['code' => 'g', 'name' => 'Gram', 'symbol' => 'g', 'dimension' => UnitDimension::Mass, 'conversion_factor' => '1.000000000', 'is_base' => true],
-            ['code' => 'kg', 'name' => 'Kilogram', 'symbol' => 'kg', 'dimension' => UnitDimension::Mass, 'conversion_factor' => '1000.000000000', 'is_base' => false],
-            ['code' => 'mg', 'name' => 'Miligram', 'symbol' => 'mg', 'dimension' => UnitDimension::Mass, 'conversion_factor' => '0.001000000', 'is_base' => false],
-            ['code' => 'ml', 'name' => 'Mililitr', 'symbol' => 'ml', 'dimension' => UnitDimension::Volume, 'conversion_factor' => '1.000000000', 'is_base' => true],
-            ['code' => 'l', 'name' => 'Litr', 'symbol' => 'l', 'dimension' => UnitDimension::Volume, 'conversion_factor' => '1000.000000000', 'is_base' => false],
-            ['code' => 'tbsp', 'name' => 'Łyżka stołowa', 'symbol' => 'łyżka', 'dimension' => UnitDimension::Volume, 'conversion_factor' => '15.000000000', 'is_base' => false],
-            ['code' => 'piece', 'name' => 'Sztuka', 'symbol' => 'szt.', 'dimension' => UnitDimension::Count, 'conversion_factor' => '1.000000000', 'is_base' => true],
-            ['code' => 'dozen', 'name' => 'Tuzin', 'symbol' => 'tuzin', 'dimension' => UnitDimension::Count, 'conversion_factor' => '12.000000000', 'is_base' => false],
-            ['code' => 'pinch', 'name' => 'Szczypta', 'symbol' => 'szczypta', 'dimension' => UnitDimension::Mass, 'conversion_factor' => null, 'is_base' => false],
-        ];
+        $this->call(UnitSeeder::class);
 
-        $units = [];
-
-        foreach ($definitions as $definition) {
-            $unit = Unit::query()->firstOrCreate(
-                ['code' => $definition['code']],
-                $definition
-            );
-            $units[$definition['code']] = $unit;
-        }
-
-        $aliases = [
-            ['unit' => 'piece', 'alias' => 'szt.', 'normalized_alias' => 'szt.', 'locale' => 'pl'],
-            ['unit' => 'piece', 'alias' => 'sztuka', 'normalized_alias' => 'sztuka', 'locale' => 'pl'],
-            ['unit' => 'piece', 'alias' => 'pcs', 'normalized_alias' => 'pcs', 'locale' => 'en'],
-            ['unit' => 'tbsp', 'alias' => 'łyżka', 'normalized_alias' => 'łyżka', 'locale' => 'pl'],
-            ['unit' => 'tbsp', 'alias' => 'tablespoon', 'normalized_alias' => 'tablespoon', 'locale' => 'en'],
-        ];
-
-        foreach ($aliases as $alias) {
-            $unit = $units[$alias['unit']];
-            $exists = $unit->aliases()
-                ->where('normalized_alias', $alias['normalized_alias'])
-                ->exists();
-
-            if (! $exists) {
-                $unit->aliases()->create([
-                    'alias' => $alias['alias'],
-                    'normalized_alias' => $alias['normalized_alias'],
-                    'locale' => $alias['locale'],
-                ]);
-            }
-        }
-
-        return $units;
+        return Unit::query()->get()->keyBy('code')->all();
     }
 
     /**
@@ -395,8 +351,8 @@ class RecipesDataTestSeeder extends Seeder
             'ingredient_id' => $ingredients['egg']->id,
             'unit_id' => $units['piece']->id,
             'quantity' => '3.000000',
-            'normalized_quantity' => '165.000000',
-            'normalized_unit_id' => $units['g']->id,
+            'normalized_quantity' => '3.000000',
+            'normalized_unit_id' => $units['piece']->id,
         ]);
         $this->ensureRecipeIngredient($publicRecipe, 2, [
             'ingredient_id' => $ingredients['olive_oil']->id,

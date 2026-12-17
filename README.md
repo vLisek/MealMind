@@ -19,6 +19,7 @@ Projekt łączy klasyczne funkcjonalności aplikacji internetowej z uczeniem mas
 ## M03 — Recipes & Data (w toku)
 
 - **Katalog produktów i dane żywieniowe (#45):** centralny katalog z nazwami alternatywnymi i wartościami na 100 g, powtarzalny import USDA FoodData Central SR Legacy, API z wyszukiwaniem i filtrami oraz panel administratora `/admin/ingredients`. Szczegóły: [docs/ingredient-catalog.md](docs/ingredient-catalog.md).
+- **Jednostki, konwersja i skalowanie (#46):** słownik jednostek z oznaczeniami PL/EN, serwis konwersji korzystający z gęstości i przeliczników produktów oraz skalowanie składników względem liczby porcji (backend, bez endpointów i UI). Szczegóły: [docs/unit-conversion.md](docs/unit-conversion.md).
 
 ## Planowane funkcjonalności
 
@@ -278,6 +279,7 @@ Szczegółowe informacje znajdują się w [dokumentacji bazy danych](docs/databa
 - [Model danych użytkownika i profilu](docs/core-data-model.md)
 - [Model danych przepisów (M03)](docs/recipes-data-model.md)
 - [Katalog produktów i import USDA](docs/ingredient-catalog.md)
+- [Jednostki, konwersja i skalowanie porcji](docs/unit-conversion.md)
 - [Kontrakt bezpieczeństwa M02](docs/security-contract.md)
 - [Dokumentacja OpenAPI i Swagger UI](docs/openapi.md)
 - [Raport weryfikacji środowiska deweloperskiego (M01)](docs/development-environment-verification.md)

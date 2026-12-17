@@ -1,0 +1,50 @@
+<?php
+
+namespace App\Services\Units;
+
+use App\Enums\ConversionFailure;
+use App\Enums\UnitDimension;
+use App\Exceptions\Ingredients\InvalidDecimalValue;
+use App\Models\RecipeIngredient;
+use App\Models\Unit;
+
+/**
+ * Fills the derived `normalized_quantity` / `normalized_unit_id` pair of a
+ * recipe ingredient. Call it whenever `quantity` or `unit_id` changes; clients
+ * never send these two fields.
+ *
+ * The result is the quantity in the base unit of the same dimension, computed
+ * from standard unit factors only. Product data is left out on purpose, so a
+ * changed density or product conversion never makes stored values stale.
+ */
+final class RecipeIngredientNormalizer
+{
+    public function __construct(
+        private readonly UnitConversionService $conversions,
+        private readonly RecipeQuantity $quantities,
+    ) {}
+
+    /**
+     * Sets or clears both fields without saving. The source fields are untouched.
+     *
+     * @return ConversionFailure|null why the pair was cleared, null when it was filled
+     *
+     * @throws InvalidDecimalValue when the quantity is not a positive decimal of at most 6 places
+     */
+    public function apply(RecipeIngredient $ingredient): ?ConversionFailure
+    {
+        // Validated first, so a bad quantity fails even without a usable unit.
+        $quantity = $this->quantities->of($ingredient);
+
+        $unit = $ingredient->unit_id === null ? null : Unit::query()->findOrFail($ingredient->unit_id);
+        $base = BaseUnits::of($unit?->dimension ?? UnitDimension::Mass);
+
+        $result = $this->conversions->convert($quantity, $unit, $base);
+
+        $ingredient->normalized_quantity = $result->quantity;
+        $ingredient->normalized_unit_id = $result->isConverted() ? $base->id : null;
+        $ingredient->unsetRelation('normalizedUnit');
+
+        return $result->failure;
+    }
+}

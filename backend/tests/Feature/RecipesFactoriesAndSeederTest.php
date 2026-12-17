@@ -44,7 +44,7 @@ class RecipesFactoriesAndSeederTest extends TestCase
 
         $massBase = Unit::factory()->base(UnitDimension::Mass)->create();
         UnitAlias::factory()->for($massBase)->create();
-        IngredientUnitConversion::factory()->for($ingredient)->for($massBase)->create();
+        IngredientUnitConversion::factory()->for($ingredient)->create();
 
         $property = DietaryProperty::factory()->allergen()->create();
         IngredientDietaryProperty::factory()->for($ingredient)->for($property)->present()->create();
