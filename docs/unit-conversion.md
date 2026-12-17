@@ -225,7 +225,9 @@ dezaktualizuje więc zapisanych wartości.
   `missing_ingredient`, także gdy składnik ma produkt.
 - Ilość, jednostka i teksty źródłowe nie są zmieniane.
 - Ilość zerowa, ujemna, z więcej niż 6 miejscami lub typu `float` rzuca
-  `InvalidDecimalValue`.
+  `InvalidDecimalValue`, także gdy brakuje jednostki lub jej przelicznika.
+  Sam `UnitConversionService` przyjmuje 0; wymóg dodatniej ilości dotyczy
+  składników przepisu.
 
 #47 i #52 wywołują `apply()` przy każdej zmianie ilości lub jednostki. Klient
 API nie przesyła tych pól. #48 i planer liczą gramy na bieżąco przez
@@ -249,6 +251,7 @@ $scaled = app(RecipeScaler::class)->scale($recipe, 6);
 | --- | --- |
 | docelowa lub bazowa liczba porcji < 1 | wyjątek `InvalidServings` |
 | przepis bez `servings` | `failure = missing_servings`, pusta lista |
+| zerowa lub błędna ilość składnika (np. w niezapisanym obiekcie) | wyjątek `InvalidDecimalValue` |
 | składnik bez ilości | `failure = missing_quantity`, reszta się skaluje |
 | wynik zaokrągla się do 0 lub jest zbyt duży | `failure = result_out_of_range` |
 

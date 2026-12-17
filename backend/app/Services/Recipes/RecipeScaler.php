@@ -7,7 +7,7 @@ use App\Exceptions\Ingredients\InvalidDecimalValue;
 use App\Exceptions\Units\InvalidServings;
 use App\Models\Recipe;
 use App\Models\RecipeIngredient;
-use App\Services\Ingredients\DecimalParser;
+use App\Services\Units\RecipeQuantity;
 use Brick\Math\BigRational;
 use Brick\Math\RoundingMode;
 
@@ -23,7 +23,7 @@ final class RecipeScaler
     private const LIMIT = '100000000';
 
     public function __construct(
-        private readonly DecimalParser $parser,
+        private readonly RecipeQuantity $quantities,
     ) {}
 
     /**
@@ -40,7 +40,7 @@ final class RecipeScaler
 
     /**
      * @throws InvalidServings
-     * @throws InvalidDecimalValue when a quantity set on an unsaved ingredient is invalid
+     * @throws InvalidDecimalValue when a quantity set on an unsaved ingredient is invalid or not positive
      */
     public function scale(Recipe $recipe, int $targetServings): ScaledRecipe
     {
@@ -70,18 +70,13 @@ final class RecipeScaler
 
     private function ingredient(RecipeIngredient $ingredient, BigRational $factor): ScaledIngredient
     {
-        // The raw value: the `decimal:6` cast would round excess places away.
-        $quantity = $ingredient->getAttributes()['quantity'] ?? null;
+        $quantity = $this->quantities->of($ingredient);
 
         if ($quantity === null) {
             return new ScaledIngredient($ingredient, null, null, ScalingFailure::MissingQuantity);
         }
 
-        if (is_float($quantity)) {
-            throw new InvalidDecimalValue(InvalidDecimalValue::NOT_NUMERIC);
-        }
-
-        $exact = BigRational::of($this->parser->parse((string) $quantity, 14, self::SCALE))->multipliedBy($factor);
+        $exact = BigRational::of($quantity)->multipliedBy($factor);
         $rounded = $exact->toScale(self::SCALE, RoundingMode::HalfUp);
 
         if (($rounded->isZero() && ! $exact->isZero()) || $rounded->isGreaterThanOrEqualTo(self::LIMIT)) {

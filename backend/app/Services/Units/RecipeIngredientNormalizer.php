@@ -21,6 +21,7 @@ final class RecipeIngredientNormalizer
 {
     public function __construct(
         private readonly UnitConversionService $conversions,
+        private readonly RecipeQuantity $quantities,
     ) {}
 
     /**
@@ -32,21 +33,13 @@ final class RecipeIngredientNormalizer
      */
     public function apply(RecipeIngredient $ingredient): ?ConversionFailure
     {
-        // The raw value: the `decimal:6` cast would round excess places away.
-        $quantity = $ingredient->getAttributes()['quantity'] ?? null;
-
-        if (is_float($quantity)) {
-            throw new InvalidDecimalValue(InvalidDecimalValue::NOT_NUMERIC);
-        }
+        // Validated first, so a bad quantity fails even without a usable unit.
+        $quantity = $this->quantities->of($ingredient);
 
         $unit = $ingredient->unit_id === null ? null : Unit::query()->findOrFail($ingredient->unit_id);
         $base = BaseUnits::of($unit?->dimension ?? UnitDimension::Mass);
 
-        $result = $this->conversions->convert($quantity === null ? null : (string) $quantity, $unit, $base);
-
-        if ($result->exact?->isZero()) {
-            throw new InvalidDecimalValue(InvalidDecimalValue::OUT_OF_RANGE);
-        }
+        $result = $this->conversions->convert($quantity, $unit, $base);
 
         $ingredient->normalized_quantity = $result->quantity;
         $ingredient->normalized_unit_id = $result->isConverted() ? $base->id : null;

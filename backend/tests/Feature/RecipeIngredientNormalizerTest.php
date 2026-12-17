@@ -124,6 +124,29 @@ class RecipeIngredientNormalizerTest extends TestCase
         $this->apply($row);
     }
 
+    /**
+     * @return array<string, array{string, ?string}>
+     */
+    public static function zeroQuantities(): array
+    {
+        return [
+            'convertible unit' => ['0', 'g'],
+            'no unit' => ['0', null],
+            'unit without a factor' => ['0', 'pinch'],
+            'written with places' => ['0.000000', 'pinch'],
+        ];
+    }
+
+    #[DataProvider('zeroQuantities')]
+    public function test_rejects_zero_whether_or_not_it_could_be_converted(string $quantity, ?string $code): void
+    {
+        $row = $this->row($quantity, $code);
+
+        $this->expectException(InvalidDecimalValue::class);
+
+        $this->apply($row);
+    }
+
     public function test_changed_product_data_leaves_stored_values_valid(): void
     {
         $oil = Ingredient::factory()->create(['density_g_per_ml' => '0.92']);

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\ScalingFailure;
+use App\Exceptions\Ingredients\InvalidDecimalValue;
 use App\Exceptions\Units\InvalidServings;
 use App\Models\Ingredient;
 use App\Models\Recipe;
@@ -113,6 +114,18 @@ class RecipeScalerTest extends TestCase
 
         $this->assertSame('1.000000', $down->ingredients[1]->quantity);
         $this->assertSame('2.000000', $up->ingredients[1]->quantity);
+    }
+
+    public function test_rejects_a_zero_quantity_on_an_unsaved_ingredient(): void
+    {
+        $recipe = new Recipe(['servings' => 2]);
+        $recipe->setRelation('ingredients', collect([
+            new RecipeIngredient(['quantity' => '0', 'position' => 1]),
+        ]));
+
+        $this->expectException(InvalidDecimalValue::class);
+
+        app(RecipeScaler::class)->scale($recipe, 4);
     }
 
     public function test_recipe_without_servings_is_not_scaled(): void
