@@ -4,15 +4,19 @@ namespace App\Providers;
 
 use App\Exceptions\Auth\InvalidAccessToken;
 use App\Models\Ingredient;
+use App\Models\Recipe;
 use App\Models\TaskRun;
 use App\Models\User;
 use App\Policies\IngredientPolicy;
+use App\Policies\RecipePolicy;
 use App\Policies\TaskRunPolicy;
 use App\Services\Auth\AuthRateLimits;
 use App\Services\Auth\AuthSessionService;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -32,11 +36,21 @@ class AppServiceProvider extends ServiceProvider
     {
         AuthRateLimits::register();
 
+        RateLimiter::for('recipe-image', function (Request $request): Limit {
+            $attempts = (int) config('security.rate_limits.authenticated.attempts', 60);
+            $decay = (int) config('security.rate_limits.authenticated.decay_seconds', 60);
+            $user = $request->user();
+            $key = $user !== null ? 'user:'.$user->id : 'ip:'.$request->ip();
+
+            return new Limit($key, $attempts, $decay);
+        });
+
         // Authorization (#24). Policies are registered explicitly. There is
         // intentionally NO Gate::before(): administrators get no blanket
         // bypass, every administrative ability is a named Gate below.
         Gate::policy(TaskRun::class, TaskRunPolicy::class);
         Gate::policy(Ingredient::class, IngredientPolicy::class);
+        Gate::policy(Recipe::class, RecipePolicy::class);
 
         Gate::define(
             'access-admin',
@@ -56,8 +70,7 @@ class AppServiceProvider extends ServiceProvider
                     count($headers) !== 1
                     || preg_match(
                         '/\ABearer +([^ \t\r\n,]+)\z/i',
-                        $headers[0],
-                        $matches
+                        $headers[0], $matches
                     ) !== 1
                 ) {
                     throw new InvalidAccessToken;

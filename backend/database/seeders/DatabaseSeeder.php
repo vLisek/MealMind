@@ -16,6 +16,7 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         $this->call(UnitSeeder::class);
+        $this->call(RecipeCategorySeeder::class);
 
         // User::factory(10)->withProfile()->create();
 
