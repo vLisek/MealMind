@@ -201,8 +201,9 @@ zasad kontroli dostępu.
 
 ## Zakres dokumentacji
 
-Dokumentacja obejmuje 25 operacji API: 18 z M01 i M02 (16 z #27 oraz
-2 operacje profilu z #30) i 7 operacji katalogu produktów z #45.
+Dokumentacja obejmuje 37 operacji API: 18 z M01 i M02 (16 z #27 oraz
+2 operacje profilu z #30), 7 operacji katalogu produktów z #45 oraz
+12 operacji słowników, książki kucharskiej, skalowania i zdjęć z #47.
 
 | Metoda | Endpoint | Uwierzytelnianie |
 | --- | --- | --- |
@@ -231,6 +232,18 @@ Dokumentacja obejmuje 25 operacji API: 18 z M01 i M02 (16 z #27 oraz
 | POST | `/admin/ingredients` | Bearer JWT, administrator |
 | PATCH | `/admin/ingredients/{ingredient}` | Bearer JWT, administrator |
 | DELETE | `/admin/ingredients/{ingredient}` | Bearer JWT, administrator |
+| GET | `/units` | Bearer JWT |
+| GET | `/recipe-categories` | Bearer JWT |
+| GET | `/recipe-tags` | Bearer JWT |
+| GET | `/recipes` | Bearer JWT |
+| POST | `/recipes` | Bearer JWT |
+| GET | `/recipes/{recipe}` | Bearer JWT, właściciel lub publiczny |
+| PATCH | `/recipes/{recipe}` | Bearer JWT, właściciel zasobu |
+| DELETE | `/recipes/{recipe}` | Bearer JWT, właściciel zasobu |
+| GET | `/recipes/{recipe}/scaled` | Bearer JWT, właściciel lub publiczny |
+| GET | `/recipes/{recipe}/image` | Publiczny lub Bearer JWT (prywatny: właściciel) |
+| POST | `/recipes/{recipe}/image` | Bearer JWT, właściciel zasobu |
+| DELETE | `/recipes/{recipe}/image` | Bearer JWT, właściciel zasobu |
 
 Wszystkie ścieżki są względne wobec adresu bazowego API:
 

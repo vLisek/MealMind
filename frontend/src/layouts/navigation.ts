@@ -39,6 +39,11 @@ export const PROTECTED_NAV_ITEMS: readonly NavigationItem[] = [
     end: true,
   },
   {
+    label: 'Moje przepisy',
+    to: '/recipes',
+    end: false,
+  },
+  {
     label: 'Profil',
     to: '/profile',
     end: true,

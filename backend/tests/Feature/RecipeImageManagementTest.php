@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\RecipeVisibility;
 use App\Models\Recipe;
 use App\Models\RecipeImage;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -21,6 +22,14 @@ class RecipeImageManagementTest extends TestCase
         parent::setUp();
 
         Storage::fake('recipe_images');
+    }
+
+    private function imageDisk(): FilesystemAdapter
+    {
+        /** @var FilesystemAdapter $disk */
+        $disk = Storage::disk('recipe_images');
+
+        return $disk;
     }
 
     public function test_owner_can_upload_replace_and_delete_jpeg_png_and_webp_images(): void
@@ -42,7 +51,7 @@ class RecipeImageManagementTest extends TestCase
         $firstImage = $recipe->fresh()->image;
         $this->assertNotNull($firstImage);
         $firstPath = $firstImage->path;
-        Storage::disk('recipe_images')->assertExists($firstPath);
+        $this->imageDisk()->assertExists($firstPath);
 
         // 2. Replace with JPEG — old file must be deleted
         $jpgResponse = $this->withHeaders($headers)->post("/api/recipes/{$recipe->id}/image", [
@@ -56,8 +65,8 @@ class RecipeImageManagementTest extends TestCase
         $this->assertNotNull($secondImage);
         $secondPath = $secondImage->path;
         $this->assertNotSame($firstPath, $secondPath);
-        Storage::disk('recipe_images')->assertMissing($firstPath);
-        Storage::disk('recipe_images')->assertExists($secondPath);
+        $this->imageDisk()->assertMissing($firstPath);
+        $this->imageDisk()->assertExists($secondPath);
 
         // 3. Replace with WebP
         $webpResponse = $this->withHeaders($headers)->post("/api/recipes/{$recipe->id}/image", [
@@ -66,8 +75,8 @@ class RecipeImageManagementTest extends TestCase
         $webpResponse->assertOk();
         $this->assertSame('image/webp', $webpResponse->json('data.mime_type'));
         $thirdPath = $recipe->fresh()->image->path;
-        Storage::disk('recipe_images')->assertMissing($secondPath);
-        Storage::disk('recipe_images')->assertExists($thirdPath);
+        $this->imageDisk()->assertMissing($secondPath);
+        $this->imageDisk()->assertExists($thirdPath);
 
         // 4. Delete image removes DB row and file; second delete is idempotent
         $this->withHeaders($headers)
@@ -76,7 +85,7 @@ class RecipeImageManagementTest extends TestCase
             ->assertJsonPath('data.success', true);
 
         $this->assertNull($recipe->fresh()->image);
-        Storage::disk('recipe_images')->assertMissing($thirdPath);
+        $this->imageDisk()->assertMissing($thirdPath);
 
         $this->withHeaders($headers)
             ->deleteJson("/api/recipes/{$recipe->id}/image")
@@ -110,7 +119,7 @@ class RecipeImageManagementTest extends TestCase
         // Previous record and file must remain intact, with zero orphan files
         $this->assertSame($originalPath, $recipe->fresh()->image?->path);
         $this->assertSame('image/png', $recipe->fresh()->image?->mime_type);
-        $this->assertSame([$originalPath], Storage::disk('recipe_images')->allFiles('recipes'));
+        $this->assertSame([$originalPath], $this->imageDisk()->allFiles('recipes'));
     }
 
     public function test_deleting_recipe_removes_its_stored_image_file(): void
@@ -124,11 +133,11 @@ class RecipeImageManagementTest extends TestCase
         ])->assertOk();
 
         $storedPath = $recipe->fresh()->image->path;
-        Storage::disk('recipe_images')->assertExists($storedPath);
+        $this->imageDisk()->assertExists($storedPath);
 
         $this->withHeaders($headers)->deleteJson("/api/recipes/{$recipe->id}")->assertOk();
 
-        Storage::disk('recipe_images')->assertMissing($storedPath);
+        $this->imageDisk()->assertMissing($storedPath);
     }
 
     public function test_invalid_images_and_oversized_files_are_rejected_without_storing_files(): void
@@ -178,7 +187,7 @@ class RecipeImageManagementTest extends TestCase
             'path' => 'evil.png',
         ])->assertStatus(422)->assertJsonValidationErrors(['path'], 'error.details');
 
-        $this->assertSame([], Storage::disk('recipe_images')->allFiles());
+        $this->assertSame([], $this->imageDisk()->allFiles());
     }
 
     public function test_image_delivery_enforces_visibility_authorization_before_etag_and_prevents_private_leaks(): void
