@@ -18,12 +18,15 @@ import { AdminView } from './views/AdminView';
 import { ForgotPasswordView } from './views/ForgotPasswordView';
 import { HomeView } from './views/HomeView';
 import { LoginView } from './views/LoginView';
+import { MyRecipesView } from './views/MyRecipesView';
 import { NotFoundView } from './views/NotFoundView';
+import { ProfileView } from './views/ProfileView';
+import { RecipeDetailView } from './views/RecipeDetailView';
+import { RecipeCreateView, RecipeEditView } from './views/RecipeFormView';
 import { RegisterView } from './views/RegisterView';
 import { ResetPasswordView } from './views/ResetPasswordView';
 import { TwoFactorSettingsView } from './views/TwoFactorSettingsView';
 import { TwoFactorVerifyView } from './views/TwoFactorVerifyView';
-import { ProfileView } from './views/ProfileView';
 
 export function App() {
   return (
@@ -48,6 +51,10 @@ export function App() {
 
           <Route element={<ProtectedLayout />}>
             <Route element={<RequireAuth />}>
+              <Route path="/recipes" element={<MyRecipesView />} />
+              <Route path="/recipes/new" element={<RecipeCreateView />} />
+              <Route path="/recipes/:recipeId/edit" element={<RecipeEditView />} />
+              <Route path="/recipes/:recipeId" element={<RecipeDetailView />} />
               <Route path="/profile" element={<ProfileView />} />
               <Route path="/security/2fa" element={<TwoFactorSettingsView />} />
               <Route element={<RequireAdmin />}>

@@ -21,16 +21,6 @@ export interface ApiErrorEnvelope {
 
 /**
  * Reasons an API call can fail from the client's point of view.
- * - `network_error`: the request never reached the server (offline, DNS,
- *   connection refused, CORS rejection, ...).
- * - `request_timeout`: the client gave up waiting for a response. Covers the
- *   whole request, including reading the response body, not just waiting
- *   for headers.
- * - `request_aborted`: the caller cancelled the request itself (e.g. a
- *   component unmounted, or the user navigated away mid-poll).
- * - `invalid_response`: the server responded, but the body did not match
- *   the expected envelope shape or expected `data` schema.
- * - `api_error`: the server responded with a well-formed error envelope.
  */
 export type ApiClientErrorKind =
   | 'network_error'
@@ -75,9 +65,7 @@ export interface TaskErrorPayload {
 export interface TaskPayload {
   id: string;
   status: TaskStatus;
-  /** Present only once the task has succeeded; null otherwise. */
   result: { message: string } | null;
-  /** Present only once the task has failed; null otherwise. */
   error: TaskErrorPayload | null;
   attempts: number;
   created_at: string;
@@ -108,7 +96,6 @@ export interface AuthUserPayload {
   user: AuthUser;
 }
 
-/** Request payload for `POST /api/auth/register`. */
 export interface RegisterRequest {
   name: string;
   email: string;
@@ -116,13 +103,11 @@ export interface RegisterRequest {
   password_confirmation: string;
 }
 
-/** Request payload for `POST /api/auth/login`. */
 export interface LoginRequest {
   email: string;
   password: string;
 }
 
-/** `data` payload returned by `POST /api/auth/login` when 2FA is not enabled, and by `POST /api/auth/2fa/verify`. */
 export interface LoginAuthenticatedPayload {
   two_factor_required: false;
   access_token: string;
@@ -132,17 +117,14 @@ export interface LoginAuthenticatedPayload {
   user: AuthUser;
 }
 
-/** `data` payload returned by `POST /api/auth/login` when 2FA verification is required. */
 export interface LoginChallengePayload {
   two_factor_required: true;
   challenge_token: string;
   expires_in: number;
 }
 
-/** Discriminated union for `POST /api/auth/login` response data. */
 export type LoginPayload = LoginAuthenticatedPayload | LoginChallengePayload;
 
-/** `data` payload returned by `POST /api/auth/refresh`. */
 export interface RefreshPayload {
   access_token: string;
   token_type: 'Bearer';
@@ -150,12 +132,10 @@ export interface RefreshPayload {
   session_expires_at: string;
 }
 
-/** Request payload for `POST /api/auth/forgot-password`. */
 export interface ForgotPasswordRequest {
   email: string;
 }
 
-/** Request payload for `POST /api/auth/reset-password`. */
 export interface ResetPasswordRequest {
   email: string;
   token: string;
@@ -163,44 +143,34 @@ export interface ResetPasswordRequest {
   password_confirmation: string;
 }
 
-/** Second-factor input enforcing exactly one of `code` or `recovery_code`. */
 export type SecondFactorInput = { code: string } | { recovery_code: string };
 
-/** Request payload for `POST /api/auth/2fa/verify`. */
 export type VerifyTwoFactorRequest = { challenge_token: string } & SecondFactorInput;
 
-/** Request payload for `POST /api/auth/2fa/setup`. */
 export interface TwoFactorSetupRequest {
   current_password: string;
 }
 
-/** `data` payload returned by `POST /api/auth/2fa/setup`. */
 export interface TwoFactorSetupPayload {
   secret: string;
   otpauth_uri: string;
   expires_at: string;
 }
 
-/** Request payload for `POST /api/auth/2fa/confirm`. */
 export interface TwoFactorConfirmRequest {
   code: string;
 }
 
-/** `data` payload returned by `POST /api/auth/2fa/confirm` and `POST /api/auth/2fa/recovery-codes`. */
 export interface RecoveryCodesPayload {
   recovery_codes: string[];
 }
 
-/** Request payload for `DELETE /api/auth/2fa` and `POST /api/auth/2fa/recovery-codes`. */
 export type TwoFactorReauthRequest = { current_password: string } & SecondFactorInput;
 
-/** Supported dietary preference identifiers returned and accepted by the profile API. */
 export type DietType = 'omnivore' | 'vegetarian' | 'vegan' | 'pescatarian' | 'flexitarian';
 
-/** Supported nutrition goal identifiers returned and accepted by the profile API. */
 export type NutritionGoal = 'maintain' | 'lose_weight' | 'gain_muscle';
 
-/** Profile representation returned inside `GET /api/profile` and `PATCH /api/profile`. */
 export interface UserProfile {
   diet_type: DietType | null;
   allergies: string[];
@@ -216,13 +186,11 @@ export interface UserProfile {
   updated_at: string | null;
 }
 
-/** `data` payload returned by `GET /api/profile` and `PATCH /api/profile`. */
 export interface UserProfilePayload {
   user: AuthUser;
   profile: UserProfile;
 }
 
-/** Partial update request payload for `PATCH /api/profile`. */
 export interface UpdateProfileRequest {
   name?: string;
   diet_type?: DietType | null;
@@ -240,16 +208,13 @@ export interface UpdateProfileRequest {
 /** Where a catalog product comes from, and where its nutrition values come from (#45). */
 export type IngredientOrigin = 'usda_fdc' | 'manual';
 
-/** Completeness of the four nutrition values, derived by the backend. */
 export type NutritionStatus = 'complete' | 'partial' | 'missing';
 
 export interface IngredientAlias {
   name: string;
-  /** `pl`, `en` or null when written by the catalog; other stored values are passed through. */
   locale: string | null;
 }
 
-/** Values per 100 g as decimal strings. `null` means unknown, which is not zero. */
 export interface IngredientNutrition {
   energy_kcal: string | null;
   protein_g: string | null;
@@ -257,13 +222,11 @@ export interface IngredientNutrition {
   fat_g: string | null;
 }
 
-/** List item of `GET /api/admin/ingredients`. */
 export interface Ingredient {
   id: number;
   name: string;
   aliases: IngredientAlias[];
   is_active: boolean;
-  /** Usually an `IngredientOrigin`; the database may hold other source identifiers. */
   origin: string;
   nutrition_source: string | null;
   nutrition: IngredientNutrition | null;
@@ -279,7 +242,6 @@ export interface IngredientSource {
   imported_at: string | null;
 }
 
-/** `data` payload returned by the administrator detail endpoint. */
 export interface AdminIngredientDetail extends Ingredient {
   description: string | null;
   density_g_per_ml: string | null;
@@ -288,7 +250,6 @@ export interface AdminIngredientDetail extends Ingredient {
   sources: IngredientSource[];
 }
 
-/** `data` payload returned by the catalog list endpoints. */
 export interface IngredientListPayload {
   items: Ingredient[];
   pagination: {
@@ -301,10 +262,6 @@ export interface IngredientListPayload {
 
 export type IngredientSort = 'name' | 'created_at' | 'updated_at';
 
-/**
- * Body of creating and patching a product. An omitted field stays unchanged,
- * `null` clears it; a passed `aliases` array replaces the whole set.
- */
 export interface IngredientPayload {
   name?: string;
   description?: string | null;
@@ -314,7 +271,6 @@ export interface IngredientPayload {
   nutrition?: Partial<IngredientNutrition>;
 }
 
-/** Query parameters of `GET /api/admin/ingredients`; omitted ones are not sent. */
 export interface AdminIngredientListQuery {
   q?: string;
   page?: number;
@@ -323,4 +279,213 @@ export interface AdminIngredientListQuery {
   nutrition_status?: NutritionStatus;
   is_active?: 'true' | 'false';
   source?: IngredientOrigin;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Dictionaries & Cookbook Recipes (#47)                                      */
+/* -------------------------------------------------------------------------- */
+
+export type UnitDimension = 'mass' | 'volume' | 'count';
+
+export interface UnitItem {
+  id: number;
+  code: string;
+  name: string;
+  symbol: string;
+  dimension: UnitDimension;
+  conversion_factor: string | null;
+  is_base: boolean;
+  is_active: boolean;
+}
+
+export interface RecipeCategoryItem {
+  id: number;
+  name: string;
+  slug: string;
+  description: string | null;
+}
+
+export interface RecipeTagItem {
+  id: number;
+  name: string;
+  slug: string;
+}
+
+export type RecipeVisibility = 'private' | 'public';
+export type RecipeOwnerType = 'user' | 'system';
+export type RecipeSource = 'manual' | 'themealdb';
+
+export interface RecipeImageMeta {
+  url: string;
+  mime_type: string;
+  size_bytes: number;
+  width: number;
+  height: number;
+  updated_at: string | null;
+}
+
+export interface RecipeIngredientItem {
+  id: number;
+  position: number;
+  ingredient_id: number | null;
+  ingredient: {
+    id: number;
+    name: string;
+    is_active: boolean;
+  } | null;
+  unit_id: number | null;
+  unit: {
+    id: number;
+    code: string;
+    name: string;
+    symbol: string;
+    dimension: UnitDimension;
+    is_base: boolean;
+    is_active: boolean;
+  } | null;
+  quantity: string | null;
+  normalized_quantity: string | null;
+  normalized_unit: {
+    id: number;
+    code: string;
+    name: string;
+    symbol: string;
+    dimension: UnitDimension;
+  } | null;
+  is_normalized: boolean;
+  source_ingredient_name: string | null;
+  source_quantity_text: string | null;
+  notes: string | null;
+}
+
+export interface RecipeStepItem {
+  id: number;
+  position: number;
+  instruction: string;
+}
+
+export interface RecipeSummary {
+  id: number;
+  owner_type: RecipeOwnerType;
+  title: string;
+  description: string | null;
+  preparation_time_minutes: number | null;
+  servings: number | null;
+  visibility: RecipeVisibility;
+  source: RecipeSource;
+  category: RecipeCategoryItem | null;
+  tags: RecipeTagItem[];
+  image: RecipeImageMeta | null;
+  ingredients_count: number;
+  steps_count: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface RecipeDetail extends RecipeSummary {
+  ingredients: RecipeIngredientItem[];
+  steps: RecipeStepItem[];
+}
+
+export interface RecipeListPayload {
+  items: RecipeSummary[];
+  pagination: {
+    page: number;
+    per_page: number;
+    total: number;
+    last_page: number;
+  };
+}
+
+export type RecipeSort = 'created_at' | 'updated_at' | 'title' | 'preparation_time_minutes';
+
+export interface RecipeListQuery {
+  q?: string;
+  category_id?: number;
+  tag?: string;
+  visibility?: RecipeVisibility;
+  max_preparation_time?: number;
+  sort?: RecipeSort;
+  direction?: 'asc' | 'desc';
+  page?: number;
+  per_page?: number;
+}
+
+export interface CreateRecipeIngredientInput {
+  ingredient_id: number;
+  unit_id: number;
+  quantity: string;
+  notes?: string | null;
+}
+
+export interface UpdateRecipeIngredientInput {
+  id?: number | null;
+  ingredient_id?: number | null;
+  unit_id?: number | null;
+  quantity?: string | null;
+  notes?: string | null;
+  source_ingredient_name?: string | null;
+  source_quantity_text?: string | null;
+}
+
+export interface RecipeStepInput {
+  instruction: string;
+}
+
+export interface CreateRecipeRequestPayload {
+  title: string;
+  description?: string | null;
+  preparation_time_minutes?: number | null;
+  servings: number;
+  category_id?: number | null;
+  visibility?: RecipeVisibility;
+  tags?: string[];
+  ingredients: CreateRecipeIngredientInput[];
+  steps: RecipeStepInput[];
+}
+
+export interface UpdateRecipeRequestPayload {
+  title?: string;
+  description?: string | null;
+  preparation_time_minutes?: number | null;
+  servings?: number;
+  category_id?: number | null;
+  visibility?: RecipeVisibility;
+  tags?: string[];
+  ingredients?: UpdateRecipeIngredientInput[];
+  steps?: RecipeStepInput[];
+}
+
+export interface ScaledRecipeIngredientItem {
+  id: number;
+  position: number;
+  ingredient_id: number | null;
+  ingredient: {
+    id: number;
+    name: string;
+    is_active: boolean;
+  } | null;
+  unit_id: number | null;
+  unit: {
+    id: number;
+    code: string;
+    name: string;
+    symbol: string;
+    dimension: UnitDimension;
+  } | null;
+  source_quantity: string | null;
+  scaled_quantity: string | null;
+  source_ingredient_name: string | null;
+  source_quantity_text: string | null;
+  notes: string | null;
+  failure: 'missing_quantity' | 'result_out_of_range' | null;
+}
+
+export interface ScaledRecipePayload {
+  recipe_id: number;
+  base_servings: number | null;
+  target_servings: number;
+  factor: string | null;
+  failure: 'missing_servings' | null;
+  ingredients: ScaledRecipeIngredientItem[];
 }

@@ -38,6 +38,13 @@ return [
             'report' => false,
         ],
 
+        'recipe_images' => [
+            'driver' => 'local',
+            'root' => storage_path('app/recipe-images'),
+            'throw' => true,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

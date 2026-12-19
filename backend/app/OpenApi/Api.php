@@ -6,7 +6,7 @@ use OpenApi\Spec as OA;
 
 #[OA\Info(
     title: 'MealMind REST API',
-    version: '0.2.0',
+    version: '0.3.0',
     description: 'Interfejs REST API aplikacji MealMind — inteligentnej książki kucharskiej i planera posiłków.'
 )]
 #[OA\Server(
@@ -44,6 +44,14 @@ use OpenApi\Spec as OA;
 #[OA\Tag(
     name: 'Admin Ingredients',
     description: 'Zarządzanie katalogiem produktów przez administratora.'
+)]
+#[OA\Tag(
+    name: 'Dictionaries',
+    description: 'Wspólne słowniki jednostek miary, kategorii i tagów przepisów.'
+)]
+#[OA\Tag(
+    name: 'Recipes',
+    description: 'Zarządzanie własnymi przepisami użytkownika (książka kucharska), skalowanie porcji i zarządzanie zdjęciami.'
 )]
 #[OA\Security\Scheme\Http(
     component: 'bearerAuth',

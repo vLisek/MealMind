@@ -10,8 +10,14 @@ use App\Http\Controllers\Auth\SessionController;
 use App\Http\Controllers\Auth\TwoFactorController;
 use App\Http\Controllers\IngredientController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\RecipeCategoryController;
+use App\Http\Controllers\RecipeController;
+use App\Http\Controllers\RecipeImageController;
+use App\Http\Controllers\RecipeTagController;
 use App\Http\Controllers\TaskController;
+use App\Http\Controllers\UnitController;
 use App\Http\Middleware\AuthenticateJwt;
+use App\Http\Middleware\AuthenticateJwtOptional;
 use App\Http\Middleware\EnsureAuthCsrf;
 use App\Http\Middleware\ThrottleAuthRequests;
 use Illuminate\Support\Facades\Route;
@@ -59,8 +65,17 @@ Route::patch('/profile', [ProfileController::class, 'update'])
         ThrottleAuthRequests::class.':authenticated-api',
     ]);
 
-// Central ingredient catalog (#45). The digit limit keeps any other value a
-// plain 404 instead of an invalid bigint query.
+// Recipe image delivery (#47): public recipes are accessible to guests, while
+// private recipes require owner authentication (404 otherwise).
+Route::get('/recipes/{recipe}/image', [RecipeImageController::class, 'show'])
+    ->where('recipe', '[1-9][0-9]{0,17}')
+    ->middleware([
+        AuthenticateJwtOptional::class,
+        ThrottleAuthRequests::class.':recipe-image',
+    ]);
+
+// Central ingredient catalog (#45), dictionaries and cookbook (#47). The digit
+// limit keeps any other value a plain 404 instead of an invalid bigint query.
 Route::middleware([
     AuthenticateJwt::class,
     ThrottleAuthRequests::class.':authenticated-api',
@@ -68,6 +83,25 @@ Route::middleware([
     Route::get('/ingredients', [IngredientController::class, 'index']);
     Route::get('/ingredients/{ingredient}', [IngredientController::class, 'show'])
         ->where('ingredient', '[1-9][0-9]{0,17}');
+
+    Route::get('/units', [UnitController::class, 'index']);
+    Route::get('/recipe-categories', [RecipeCategoryController::class, 'index']);
+    Route::get('/recipe-tags', [RecipeTagController::class, 'index']);
+
+    Route::get('/recipes', [RecipeController::class, 'index']);
+    Route::post('/recipes', [RecipeController::class, 'store']);
+    Route::get('/recipes/{recipe}', [RecipeController::class, 'show'])
+        ->where('recipe', '[1-9][0-9]{0,17}');
+    Route::patch('/recipes/{recipe}', [RecipeController::class, 'update'])
+        ->where('recipe', '[1-9][0-9]{0,17}');
+    Route::delete('/recipes/{recipe}', [RecipeController::class, 'destroy'])
+        ->where('recipe', '[1-9][0-9]{0,17}');
+    Route::get('/recipes/{recipe}/scaled', [RecipeController::class, 'scaled'])
+        ->where('recipe', '[1-9][0-9]{0,17}');
+    Route::post('/recipes/{recipe}/image', [RecipeImageController::class, 'store'])
+        ->where('recipe', '[1-9][0-9]{0,17}');
+    Route::delete('/recipes/{recipe}/image', [RecipeImageController::class, 'destroy'])
+        ->where('recipe', '[1-9][0-9]{0,17}');
 
     Route::get('/admin/ingredients', [AdminIngredientController::class, 'adminIndex']);
     Route::get('/admin/ingredients/{ingredient}', [AdminIngredientController::class, 'adminShow'])

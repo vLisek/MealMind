@@ -48,6 +48,7 @@ x-laravel: &laravel
     - ./backend/resources:/app/resources
     - ./backend/public:/app/public
     - ./backend/tests:/app/tests
+    - recipe_images_data:/app/storage/app/recipe-images
   networks:
     - mealmind
   depends_on:
@@ -169,3 +170,4 @@ networks:
 
 volumes:
   postgres_data:
+  recipe_images_data:

@@ -470,3 +470,24 @@
   justify-content: center;
   gap: var(--space-2);
 }
+
+a.ui-button,
+a.ui-button:hover,
+a.ui-button:active {
+  text-decoration: none;
+}
+
+a.ui-button--primary,
+a.ui-button--primary:hover,
+a.ui-button--primary:active {
+  color: var(--color-primary-contrast);
+}
+
+a.ui-button--secondary,
+a.ui-button--secondary:hover,
+a.ui-button--secondary:active,
+a.ui-button--ghost,
+a.ui-button--ghost:hover,
+a.ui-button--ghost:active {
+  color: var(--color-text);
+}

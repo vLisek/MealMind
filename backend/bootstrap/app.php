@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\AuthenticateJwt;
+use App\Http\Middleware\AuthenticateJwtOptional;
 use App\Http\Middleware\EnsureAuthCsrf;
 use App\Http\Middleware\EnsureValidJson;
 use App\Http\Middleware\ThrottleAuthRequests;
@@ -34,8 +35,9 @@ return Application::configure(basePath: dirname(__DIR__))
         // exist (#24). EnsureAuthCsrf is listed too, because once Throttle
         // is in the priority list it would otherwise be sorted ahead of the
         // CSRF check on /api/auth/* and CSRF-failing requests would spend
-        // rate-limit budget. Final sequence: AuthenticateJwt ->
-        // EnsureAuthCsrf -> ThrottleAuthRequests -> SubstituteBindings.
+        // rate-limit budget. Final sequence: AuthenticateJwt /
+        // AuthenticateJwtOptional -> EnsureAuthCsrf -> ThrottleAuthRequests ->
+        // SubstituteBindings.
         $middleware->prependToPriorityList(
             before: SubstituteBindings::class,
             prepend: ThrottleAuthRequests::class,
@@ -46,6 +48,10 @@ return Application::configure(basePath: dirname(__DIR__))
         );
         $middleware->prependToPriorityList(
             before: EnsureAuthCsrf::class,
+            prepend: AuthenticateJwtOptional::class,
+        );
+        $middleware->prependToPriorityList(
+            before: AuthenticateJwtOptional::class,
             prepend: AuthenticateJwt::class,
         );
     })

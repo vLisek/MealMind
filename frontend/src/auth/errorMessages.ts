@@ -137,7 +137,9 @@ export function getApiErrorMessage(
 
 function translateSingleFieldDetail(field: string, rawMessage: string): string {
   const lower = rawMessage.toLowerCase();
-  const baseField = field.split('.')[0];
+  const segments = field.split('.');
+  const baseField = segments[0];
+  const leafField = segments[segments.length - 1];
 
   if (field === 'email') {
     if (lower.includes('cannot be used') || lower.includes('already been taken')) {
@@ -274,6 +276,128 @@ function translateSingleFieldDetail(field: string, rawMessage: string): string {
       return 'Wartość musi mieścić się w zakresie od 0 do 1000 g.';
     }
     return 'Podaj poprawną wartość liczbową (od 0 do 1000 g).';
+  }
+
+  // Recipe & cookbook validation errors (#47)
+  if (field === 'title') {
+    if (lower.includes('required') || lower.includes('empty')) {
+      return 'Podaj nazwę przepisu.';
+    }
+    if (lower.includes('greater than')) {
+      return 'Nazwa przepisu może mieć maksymalnie 255 znaków.';
+    }
+    if (lower.includes('control')) {
+      return 'Nazwa przepisu zawiera niedozwolone znaki sterujące.';
+    }
+    return 'Podana nazwa przepisu jest nieprawidłowa.';
+  }
+
+  if (field === 'description') {
+    if (lower.includes('greater than')) {
+      return 'Opis może mieć maksymalnie 5000 znaków.';
+    }
+    if (lower.includes('control')) {
+      return 'Opis zawiera niedozwolone znaki sterujące.';
+    }
+    return 'Podany opis jest nieprawidłowy.';
+  }
+
+  if (field === 'preparation_time_minutes') {
+    return 'Czas przygotowania musi być liczbą całkowitą z zakresu od 0 do 10 080 minut.';
+  }
+
+  if (field === 'servings') {
+    return 'Liczba porcji musi być liczbą całkowitą z zakresu od 1 do 100.';
+  }
+
+  if (field === 'category_id') {
+    return 'Wybrana kategoria przepisu jest nieprawidłowa.';
+  }
+
+  if (field === 'visibility') {
+    return 'Wybrana widoczność przepisu jest nieprawidłowa.';
+  }
+
+  if (baseField === 'tags') {
+    if (lower.includes('more than')) {
+      return 'Możesz dodać maksymalnie 10 tagów do przepisu.';
+    }
+    if (lower.includes('duplicates')) {
+      return 'Ten tag został już dodany (także po uproszczeniu znaków).';
+    }
+    if (lower.includes('letter or digit')) {
+      return 'Tag musi zawierać co najmniej jedną literę lub cyfrę.';
+    }
+    if (lower.includes('greater than')) {
+      return 'Tag może mieć maksymalnie 50 znaków.';
+    }
+    if (lower.includes('empty')) {
+      return 'Tag nie może być pusty.';
+    }
+    return 'Podany tag jest nieprawidłowy.';
+  }
+
+  if (baseField === 'ingredients') {
+    if (field === 'ingredients') {
+      if (lower.includes('at least one')) {
+        return 'Dodaj co najmniej jeden składnik przepisu.';
+      }
+      if (lower.includes('more than')) {
+        return 'Przepis może mieć maksymalnie 100 składników.';
+      }
+      return 'Lista składników jest nieprawidłowa.';
+    }
+    if (leafField === 'ingredient_id') {
+      return 'Wybierz aktywny produkt z katalogu.';
+    }
+    if (leafField === 'unit_id') {
+      return 'Wybierz aktywną jednostkę miary.';
+    }
+    if (leafField === 'quantity') {
+      if (lower.includes('greater than zero')) {
+        return 'Ilość musi być większa od zera.';
+      }
+      return 'Podaj dodatnią ilość (maksymalnie 6 miejsc po przecinku).';
+    }
+    if (leafField === 'notes') {
+      return 'Uwagi do składnika mogą mieć maksymalnie 500 znaków.';
+    }
+    return 'Dane składnika są nieprawidłowe.';
+  }
+
+  if (baseField === 'steps') {
+    if (field === 'steps') {
+      if (lower.includes('at least one')) {
+        return 'Dodaj co najmniej jeden krok przygotowania.';
+      }
+      if (lower.includes('more than')) {
+        return 'Przepis może mieć maksymalnie 100 kroków przygotowania.';
+      }
+      return 'Lista kroków przygotowania jest nieprawidłowa.';
+    }
+    if (lower.includes('empty') || lower.includes('required')) {
+      return 'Wpisz treść kroku przygotowania.';
+    }
+    if (lower.includes('greater than')) {
+      return 'Treść kroku może mieć maksymalnie 2000 znaków.';
+    }
+    return 'Treść kroku jest nieprawidłowa.';
+  }
+
+  if (field === 'image') {
+    if (lower.includes('5 mb') || lower.includes('exceed')) {
+      return 'Rozmiar zdjęcia nie może przekraczać 5 MB.';
+    }
+    if (lower.includes('dimensions')) {
+      return 'Wymiary zdjęcia muszą mieścić się w zakresie od 100×100 do 4096×4096 pikseli.';
+    }
+    if (lower.includes('jpeg') || lower.includes('png') || lower.includes('webp')) {
+      return 'Dozwolone formaty zdjęcia to wyłącznie JPEG, PNG oraz WebP.';
+    }
+    if (lower.includes('required')) {
+      return 'Wybierz plik zdjęcia do przesłania.';
+    }
+    return 'Przesłany plik zdjęcia jest nieprawidłowy.';
   }
 
   if (lower.includes('not allowed')) {

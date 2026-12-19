@@ -7,11 +7,13 @@ import type {
   AuthUser,
   AuthUserPayload,
   CreateTaskPayload,
+  DietType,
   ForgotPasswordRequest,
   LoginAuthenticatedPayload,
   LoginChallengePayload,
   LoginPayload,
   LoginRequest,
+  NutritionGoal,
   RecoveryCodesPayload,
   RefreshPayload,
   RegisterRequest,
@@ -23,39 +25,27 @@ import type {
   TwoFactorReauthRequest,
   TwoFactorSetupPayload,
   TwoFactorSetupRequest,
-  UserRole,
-  VerifyTwoFactorRequest,
-  DietType,
-  NutritionGoal,
   UpdateProfileRequest,
   UserProfile,
   UserProfilePayload,
+  UserRole,
+  VerifyTwoFactorRequest,
 } from '../types/api';
 
-/**
- * Base URL for the backend API, e.g. "http://localhost:8000/api".
- * Falls back to the local dev default so the app still runs if the env
- * var is missing, instead of silently requesting a relative "/undefined".
- */
 const API_BASE_URL = String(
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:8000/api',
 ).replace(/\/+$/, '');
 
-/** Default time to wait for a response before treating it as a timeout. */
 const DEFAULT_TIMEOUT_MS = 10_000;
-
-/** Custom CSRF header required by cookie-using auth endpoints. */
 const CSRF_HEADER_NAME = 'X-MealMind-CSRF';
 const CSRF_HEADER_VALUE = '1';
 
-/** Error codes indicating that an access JWT may be refreshed and the request retried once. */
 const REFRESH_ELIGIBLE_AUTH_CODES: ReadonlySet<string> = new Set([
   'token_expired',
   'invalid_token',
   'unauthenticated',
 ]);
 
-/** Error codes indicating that the backend session is already permanently invalid. */
 const TERMINAL_SESSION_CODES: ReadonlySet<string> = new Set(['session_revoked', 'session_expired']);
 
 export type ApiAuthRefreshResult =
@@ -79,10 +69,6 @@ const STALE_SESSION_ABORT_ERROR: ApiClientError = {
 
 let activeAuthAdapter: ApiAuthAdapter | null = null;
 
-/**
- * Connects the shared HTTP client with the application's auth session manager.
- * Returns a cleanup function that unregisters only if this adapter is still active.
- */
 export function configureApiAuth(adapter: ApiAuthAdapter): () => void {
   activeAuthAdapter = adapter;
 
@@ -93,7 +79,6 @@ export function configureApiAuth(adapter: ApiAuthAdapter): () => void {
   };
 }
 
-/** Resets any registered auth adapter (intended for tests and teardown). */
 export function resetApiAuth(): void {
   activeAuthAdapter = null;
 }
@@ -169,21 +154,11 @@ export interface RequestOptions<T> {
   body?: unknown;
   timeoutMs?: number;
   signal?: AbortSignal;
-  /** Authentication mode for this request. */
   auth?: 'none' | 'bearer';
-  /** Explicit access token override (used e.g. during bootstrap before state commits). */
   accessToken?: string;
-  /** Whether to send `X-MealMind-CSRF: 1` and JSON content type. */
   csrf?: boolean;
-  /** Fetch credentials policy (`include` for refresh cookie endpoints). */
   credentials?: RequestCredentials;
-  /** Controls whether a bearer 401 may trigger a single refresh-and-retry attempt. */
   retryOnAuthError?: boolean;
-  /**
-   * Validates the unwrapped `data` payload for this specific call. When
-   * provided, a 2xx response whose `data` does not pass is treated as
-   * `invalid_response` instead of being handed to the caller as-is.
-   */
   validateData?: (value: unknown) => value is T;
 }
 
@@ -243,12 +218,13 @@ async function executeRequest<T>(
     return { kind: 'request_timeout', message: `Request timed out after ${timeoutMs}ms.` };
   };
 
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   const requestBody = body !== undefined ? body : csrf ? {} : undefined;
   const headers: Record<string, string> = {
     Accept: 'application/json',
   };
 
-  if (requestBody !== undefined) {
+  if (requestBody !== undefined && !isFormData) {
     headers['Content-Type'] = 'application/json';
   }
 
@@ -266,7 +242,12 @@ async function executeRequest<T>(
     const fetchInit: RequestInit = {
       method,
       headers,
-      body: requestBody !== undefined ? JSON.stringify(requestBody) : undefined,
+      body:
+        requestBody !== undefined
+          ? isFormData
+            ? (requestBody as FormData)
+            : JSON.stringify(requestBody)
+          : undefined,
       signal: controller.signal,
     };
 
@@ -380,16 +361,169 @@ async function executeRequest<T>(
   };
 }
 
-/**
- * Calls the backend API and classifies the outcome into a result the UI can
- * branch on directly, without inspecting fetch internals.
- *
- * There is intentionally no automatic retry for network errors or timeouts.
- * For `auth: 'bearer'` requests only, a single controlled retry is performed
- * after refreshing the access JWT when the server rejects authentication with
- * a token-expiry / invalid-token error code.
- */
-async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promise<ApiResult<T>> {
+async function executeBlobRequest(
+  path: string,
+  options: AuthenticatedCallOptions,
+  resolvedAccessToken: string | null,
+): Promise<ApiResult<Blob>> {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal } = options;
+
+  if (signal?.aborted) {
+    return {
+      ok: false,
+      error: { kind: 'request_aborted', message: 'Request was aborted before it started.' },
+    };
+  }
+
+  const controller = new AbortController();
+
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  let externallyAborted = false;
+  const onExternalAbort = () => {
+    externallyAborted = true;
+    controller.abort();
+  };
+  signal?.addEventListener('abort', onExternalAbort);
+
+  const cleanup = () => {
+    clearTimeout(timeoutId);
+    signal?.removeEventListener('abort', onExternalAbort);
+  };
+
+  const classifyAbort = (): ApiClientError => {
+    if (externallyAborted) {
+      return { kind: 'request_aborted', message: 'Request was aborted.' };
+    }
+
+    return { kind: 'request_timeout', message: `Request timed out after ${timeoutMs}ms.` };
+  };
+
+  const headers: Record<string, string> = {
+    Accept: 'image/webp,image/png,image/jpeg,application/json',
+  };
+
+  if (resolvedAccessToken !== null && resolvedAccessToken.length > 0) {
+    headers.Authorization = `Bearer ${resolvedAccessToken}`;
+  }
+
+  let response: Response;
+
+  try {
+    response = await fetch(buildUrl(path), {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+  } catch (cause) {
+    cleanup();
+
+    if (externallyAborted || timedOut) {
+      return { ok: false, error: classifyAbort() };
+    }
+
+    return {
+      ok: false,
+      error: {
+        kind: 'network_error',
+        message: cause instanceof Error ? cause.message : 'Network request failed.',
+      },
+    };
+  }
+
+  const retryAfterSeconds = parseRetryAfterSeconds(response.headers?.get('Retry-After') ?? null);
+  const wwwAuthenticateHeader = response.headers?.get('WWW-Authenticate')?.trim();
+  const wwwAuthenticate =
+    wwwAuthenticateHeader && wwwAuthenticateHeader.length > 0 ? wwwAuthenticateHeader : undefined;
+
+  if (response.status >= 200 && response.status < 300) {
+    try {
+      const blob = await response.blob();
+      cleanup();
+      return { ok: true, data: blob };
+    } catch {
+      cleanup();
+      if (externallyAborted || timedOut) {
+        return { ok: false, error: classifyAbort() };
+      }
+
+      return {
+        ok: false,
+        error: {
+          kind: 'invalid_response',
+          message: 'Reading the binary response failed.',
+          status: response.status,
+        },
+      };
+    }
+  }
+
+  let parsedBody: unknown;
+
+  try {
+    const text = await response.text();
+    parsedBody = text.length > 0 ? JSON.parse(text) : undefined;
+  } catch {
+    cleanup();
+
+    if (externallyAborted || timedOut) {
+      return { ok: false, error: classifyAbort() };
+    }
+
+    return {
+      ok: false,
+      error: {
+        kind: 'invalid_response',
+        message: 'The server returned an unexpected error response.',
+        status: response.status,
+      },
+    };
+  }
+
+  cleanup();
+
+  if (!isApiErrorEnvelope(parsedBody)) {
+    return {
+      ok: false,
+      error: {
+        kind: 'invalid_response',
+        message: 'The server returned an error but it did not match the expected envelope.',
+        status: response.status,
+        ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+        ...(wwwAuthenticate !== undefined ? { wwwAuthenticate } : {}),
+      },
+    };
+  }
+
+  const details = parseErrorDetails(parsedBody.error.details);
+
+  return {
+    ok: false,
+    error: {
+      kind: 'api_error',
+      message: parsedBody.error.message,
+      status: response.status,
+      code: parsedBody.error.code,
+      ...(details !== undefined ? { details } : {}),
+      ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+      ...(wwwAuthenticate !== undefined ? { wwwAuthenticate } : {}),
+    },
+  };
+}
+
+async function runWithBearerRetry<T>(
+  executor: (token: string | null) => Promise<ApiResult<T>>,
+  options: {
+    auth?: 'none' | 'bearer';
+    accessToken?: string;
+    retryOnAuthError?: boolean;
+    signal?: AbortSignal;
+  },
+): Promise<ApiResult<T>> {
   const { auth = 'none', accessToken, retryOnAuthError = true } = options;
 
   const adapter = activeAuthAdapter;
@@ -423,9 +557,8 @@ async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promi
   const resolvedAccessToken =
     auth === 'bearer' ? (accessToken ?? adapter?.getAccessToken() ?? null) : null;
 
-  const result = await executeRequest(path, options, resolvedAccessToken);
+  const result = await executor(resolvedAccessToken);
 
-  // Checkpoint 1: discard any stale response (including HTTP 200 or 401) if session changed.
   if (hasSessionChanged()) {
     return { ok: false, error: STALE_SESSION_ABORT_ERROR };
   }
@@ -456,7 +589,6 @@ async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promi
     };
   }
 
-  // Checkpoint 2: verify session epoch before initiating token refresh.
   if (hasSessionChanged()) {
     return { ok: false, error: STALE_SESSION_ABORT_ERROR };
   }
@@ -473,7 +605,6 @@ async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promi
     };
   }
 
-  // Checkpoint 3: verify session epoch after token refresh finishes.
   if (hasSessionChanged()) {
     return { ok: false, error: STALE_SESSION_ABORT_ERROR };
   }
@@ -486,18 +617,12 @@ async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promi
     return { ok: false, error: refreshResult.error };
   }
 
-  // Checkpoint 4: verify session epoch immediately before retrying the request.
   if (hasSessionChanged()) {
     return { ok: false, error: STALE_SESSION_ABORT_ERROR };
   }
 
-  const retryResult = await executeRequest(
-    path,
-    { ...options, retryOnAuthError: false },
-    refreshResult.accessToken,
-  );
+  const retryResult = await executor(refreshResult.accessToken);
 
-  // Checkpoint 5: discard any stale response from the retried request (including HTTP 200).
   if (hasSessionChanged()) {
     return { ok: false, error: STALE_SESSION_ABORT_ERROR };
   }
@@ -510,11 +635,35 @@ async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promi
     (TERMINAL_SESSION_CODES.has(retryResult.error.code) ||
       REFRESH_ELIGIBLE_AUTH_CODES.has(retryResult.error.code))
   ) {
-    // Checkpoint 6: verify session epoch before invalidating the active session.
     notifySessionInvalidated(retryResult.error);
   }
 
   return retryResult;
+}
+
+async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promise<ApiResult<T>> {
+  return runWithBearerRetry((token) => executeRequest(path, options, token), {
+    auth: options.auth ?? 'none',
+    accessToken: options.accessToken,
+    retryOnAuthError: options.retryOnAuthError ?? true,
+    signal: options.signal,
+  });
+}
+
+/**
+ * Fetches binary content (such as private or public recipe images) with Bearer
+ * JWT authentication and single-flight token refresh support.
+ */
+async function apiFetchBlob(
+  path: string,
+  options: AuthenticatedCallOptions = {},
+): Promise<ApiResult<Blob>> {
+  return runWithBearerRetry((token) => executeBlobRequest(path, options, token), {
+    auth: 'bearer',
+    accessToken: options.accessToken,
+    retryOnAuthError: options.retryOnAuthError ?? true,
+    signal: options.signal,
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -737,7 +886,6 @@ function buildSecondFactorBody(
 /* System and task endpoints                                                  */
 /* -------------------------------------------------------------------------- */
 
-/** Demo call used to verify frontend <-> backend connectivity end to end. */
 export function getStatus(options?: CallOptions) {
   return apiFetch<StatusPayload>('/status', {
     method: 'GET',
@@ -746,7 +894,6 @@ export function getStatus(options?: CallOptions) {
   });
 }
 
-/** Queues a new demo "echo" task run (#9 / #24). Requires Bearer JWT. */
 export function createTask(message: string, options?: AuthenticatedCallOptions) {
   return apiFetch<CreateTaskPayload>('/tasks', {
     method: 'POST',
@@ -757,7 +904,6 @@ export function createTask(message: string, options?: AuthenticatedCallOptions) 
   });
 }
 
-/** Fetches the current state of a task run created via {@link createTask}. Requires Bearer JWT. */
 export function getTask(id: string, options?: AuthenticatedCallOptions) {
   return apiFetch<TaskPayload>(`/tasks/${encodeURIComponent(id)}`, {
     method: 'GET',
@@ -930,5 +1076,4 @@ export function updateProfile(payload: UpdateProfileRequest, options?: Authentic
   });
 }
 
-// Exported for testing and for future endpoints to reuse.
-export { apiFetch };
+export { apiFetch, apiFetchBlob };

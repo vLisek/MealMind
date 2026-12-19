@@ -8,7 +8,8 @@ RUN apt-get update \
         libpq-dev \
         libicu-dev \
     && docker-php-ext-install -j$(nproc) pdo_pgsql pcntl intl \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && printf "upload_max_filesize=8M\npost_max_size=12M\n" > /usr/local/etc/php/conf.d/uploads.ini
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
