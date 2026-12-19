@@ -3,6 +3,7 @@
 namespace Tests\Concerns;
 
 use App\Models\User;
+use App\Services\Auth\JwtService;
 use Illuminate\Http\UploadedFile;
 
 /**
@@ -12,6 +13,8 @@ use Illuminate\Http\UploadedFile;
 trait InteractsWithRecipeApi
 {
     private const TEST_PASSWORD = 'CookbookTestPassword123!';
+
+    private const TEST_JWT_SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
     protected function createApiUser(bool $admin = false): User
     {
@@ -31,6 +34,13 @@ trait InteractsWithRecipeApi
      */
     protected function bearerHeaders(User $user): array
     {
+        $secret = config('security.jwt.secret');
+
+        if (! is_string($secret) || preg_match('/^[a-f0-9]{64}$/D', $secret) !== 1) {
+            config()->set('security.jwt.secret', self::TEST_JWT_SECRET);
+            app()->forgetInstance(JwtService::class);
+        }
+
         $origin = (string) (config('cors.allowed_origins')[0] ?? 'http://localhost:5173');
 
         $response = $this->withHeaders([
