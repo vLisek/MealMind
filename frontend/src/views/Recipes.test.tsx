@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureApiAuth, resetApiAuth } from '../services/apiClient';
@@ -12,7 +12,7 @@ import type {
 } from '../types/api';
 import { MyRecipesView } from './MyRecipesView';
 import { RecipeDetailView } from './RecipeDetailView';
-import { RecipeCreateView } from './RecipeFormView';
+import { RecipeCreateView, RecipeEditView } from './RecipeFormView';
 
 const CATEGORIES: RecipeCategoryItem[] = [
   { id: 1, name: 'Śniadania', slug: 'sniadania', description: 'Poranne posiłki.' },
@@ -92,6 +92,29 @@ const SAMPLE_RECIPE: RecipeDetail = {
   steps: [
     { id: 201, position: 1, instruction: 'Wymieszaj składniki.' },
     { id: 202, position: 2, instruction: 'Smaż na złoto.' },
+  ],
+};
+
+const RECIPE_WITH_INACTIVE_UNIT: RecipeDetail = {
+  ...SAMPLE_RECIPE,
+  ingredients: [
+    {
+      ...SAMPLE_RECIPE.ingredients[0],
+      id: 101,
+      unit_id: 99,
+      unit: {
+        id: 99,
+        code: 'legacy_spoon',
+        name: 'Łyżka archiwalna',
+        symbol: 'łyż.',
+        dimension: 'volume',
+        is_base: false,
+        is_active: false,
+      },
+      normalized_quantity: null,
+      normalized_unit: null,
+      is_normalized: false,
+    },
   ],
 };
 
@@ -328,6 +351,186 @@ describe('Cookbook views and forms (#47)', () => {
           ([url, init]) => String(url).endsWith('/recipes') && init?.method === 'POST',
         ),
       ).toBe(true);
+    });
+  });
+
+  it('displays and preserves a deactivated unit on edit without altering it on save', async () => {
+    let submittedBody: Record<string, unknown> | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+
+      if (url.includes('/recipe-categories')) {
+        return jsonResponse({ data: { items: CATEGORIES } });
+      }
+      if (url.includes('/units')) {
+        return jsonResponse({ data: { items: UNITS } });
+      }
+      if (url.includes('/recipe-tags')) {
+        return jsonResponse({ data: { items: [] } });
+      }
+      if (url.endsWith('/recipes/42') && method === 'GET') {
+        return jsonResponse({ data: RECIPE_WITH_INACTIVE_UNIT });
+      }
+      if (url.endsWith('/recipes/42') && method === 'PATCH') {
+        submittedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return jsonResponse({
+          data: { ...RECIPE_WITH_INACTIVE_UNIT, title: 'Naleśniki po edycji' },
+        });
+      }
+      return jsonResponse({ error: { code: 'not_found', message: 'Not found' } }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/recipes/42/edit']}>
+        <Routes>
+          <Route path="/recipes/:recipeId/edit" element={<RecipeEditView />} />
+          <Route path="/recipes/:recipeId" element={<RecipeDetailView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const unitSelect = (await screen.findByLabelText(/Jednostka/i)) as HTMLSelectElement;
+    expect(unitSelect.value).toBe('99');
+    expect(
+      within(unitSelect).getByRole('option', {
+        name: 'Łyżka archiwalna (łyż.) — nieaktywna',
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Ta jednostka została dezaktywowana/i)).toBeInTheDocument();
+
+    // Edit only title without touching the unit selector
+    fireEvent.change(screen.getByLabelText(/Nazwa przepisu/i), {
+      target: { value: 'Naleśniki po edycji' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Zapisz zmiany' }));
+
+    await waitFor(() => {
+      expect(submittedBody).not.toBeNull();
+    });
+
+    expect(submittedBody).toMatchObject({
+      title: 'Naleśniki po edycji',
+      ingredients: [
+        expect.objectContaining({
+          id: 101,
+          ingredient_id: 5,
+          unit_id: 99,
+          quantity: '200',
+        }),
+      ],
+    });
+  });
+
+  it('keeps deactivated units unavailable for newly added ingredients while preserving them on the existing row', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+
+      if (url.includes('/recipe-categories')) {
+        return jsonResponse({ data: { items: CATEGORIES } });
+      }
+      if (url.includes('/units')) {
+        return jsonResponse({ data: { items: UNITS } });
+      }
+      if (url.includes('/recipe-tags')) {
+        return jsonResponse({ data: { items: [] } });
+      }
+      if (url.endsWith('/recipes/42')) {
+        return jsonResponse({ data: RECIPE_WITH_INACTIVE_UNIT });
+      }
+      return jsonResponse({ error: { code: 'not_found', message: 'Not found' } }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/recipes/42/edit']}>
+        <Routes>
+          <Route path="/recipes/:recipeId/edit" element={<RecipeEditView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await screen.findByLabelText(/Jednostka/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dodaj składnik' }));
+
+    const unitSelects = screen.getAllByLabelText(/Jednostka/i) as HTMLSelectElement[];
+    expect(unitSelects).toHaveLength(2);
+
+    // Existing row keeps and selects its deactivated unit
+    expect(unitSelects[0].value).toBe('99');
+    expect(
+      within(unitSelects[0]).getByRole('option', {
+        name: 'Łyżka archiwalna (łyż.) — nieaktywna',
+      }),
+    ).toBeInTheDocument();
+
+    // Newly added row only offers active units
+    expect(unitSelects[1].value).toBe('');
+    expect(
+      within(unitSelects[1]).queryByRole('option', { name: /Łyżka archiwalna/i }),
+    ).not.toBeInTheDocument();
+    expect(within(unitSelects[1]).getByRole('option', { name: 'Gram (g)' })).toBeInTheDocument();
+    expect(
+      within(unitSelects[1]).getByRole('option', { name: 'Mililitr (ml)' }),
+    ).toBeInTheDocument();
+  });
+
+  it('allows replacing a preserved deactivated unit with an active unit during edit', async () => {
+    let submittedBody: Record<string, unknown> | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+
+      if (url.includes('/recipe-categories')) {
+        return jsonResponse({ data: { items: CATEGORIES } });
+      }
+      if (url.includes('/units')) {
+        return jsonResponse({ data: { items: UNITS } });
+      }
+      if (url.includes('/recipe-tags')) {
+        return jsonResponse({ data: { items: [] } });
+      }
+      if (url.endsWith('/recipes/42') && method === 'GET') {
+        return jsonResponse({ data: RECIPE_WITH_INACTIVE_UNIT });
+      }
+      if (url.endsWith('/recipes/42') && method === 'PATCH') {
+        submittedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return jsonResponse({ data: SAMPLE_RECIPE });
+      }
+      return jsonResponse({ error: { code: 'not_found', message: 'Not found' } }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/recipes/42/edit']}>
+        <Routes>
+          <Route path="/recipes/:recipeId/edit" element={<RecipeEditView />} />
+          <Route path="/recipes/:recipeId" element={<RecipeDetailView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const unitSelect = (await screen.findByLabelText(/Jednostka/i)) as HTMLSelectElement;
+    expect(unitSelect.value).toBe('99');
+
+    fireEvent.change(unitSelect, { target: { value: '1' } });
+    expect(unitSelect.value).toBe('1');
+    expect(screen.queryByText(/Ta jednostka została dezaktywowana/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zapisz zmiany' }));
+
+    await waitFor(() => {
+      expect(submittedBody).not.toBeNull();
+    });
+
+    expect(submittedBody).toMatchObject({
+      ingredients: [
+        expect.objectContaining({
+          id: 101,
+          unit_id: 1,
+        }),
+      ],
     });
   });
 });

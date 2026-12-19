@@ -9,6 +9,12 @@ import { formatQuantityForInput } from './format';
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const ALLOWED_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 
+export interface PreservedInactiveUnit {
+  id: number;
+  name: string;
+  symbol: string;
+}
+
 export interface IngredientRowDraft {
   key: string;
   id: number | null;
@@ -16,6 +22,7 @@ export interface IngredientRowDraft {
   ingredientName: string;
   ingredientIsActive: boolean;
   unitId: string;
+  preservedInactiveUnit: PreservedInactiveUnit | null;
   quantity: string;
   notes: string;
   sourceIngredientName: string | null;
@@ -55,6 +62,7 @@ export function createEmptyIngredientRow(): IngredientRowDraft {
     ingredientName: '',
     ingredientIsActive: true,
     unitId: '',
+    preservedInactiveUnit: null,
     quantity: '',
     notes: '',
     sourceIngredientName: null,
@@ -103,6 +111,14 @@ export function createDraftFromRecipe(recipe: RecipeDetail): RecipeFormDraft {
             ingredientName: item.ingredient?.name ?? item.source_ingredient_name ?? '',
             ingredientIsActive: item.ingredient?.is_active ?? true,
             unitId: item.unit_id !== null ? String(item.unit_id) : '',
+            preservedInactiveUnit:
+              item.unit !== null && !item.unit.is_active
+                ? {
+                    id: item.unit.id,
+                    name: item.unit.name,
+                    symbol: item.unit.symbol,
+                  }
+                : null,
             quantity: formatQuantityForInput(item.quantity),
             notes: item.notes ?? '',
             sourceIngredientName: item.source_ingredient_name,
