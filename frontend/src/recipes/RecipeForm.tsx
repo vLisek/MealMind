@@ -524,9 +524,9 @@ export function RecipeForm({
         description="Wybierz istniejące tagi lub dodaj własne (maks. 10 tagów)."
         headingLevel={2}
       >
-        <div className="preference-collection__add-row">
-          <FormField label="Dodaj tag" error={tagInputError ?? fieldErrors.tags}>
-            {({ id, describedBy, invalid }) => (
+        <FormField label="Dodaj tag" error={tagInputError ?? fieldErrors.tags}>
+          {({ id, describedBy, invalid }) => (
+            <div className="recipe-tag-add-row">
               <Input
                 id={id}
                 type="text"
@@ -547,17 +547,17 @@ export function RecipeForm({
                   }
                 }}
               />
-            )}
-          </FormField>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={isSubmitting || draft.tags.length >= 10}
-            onClick={() => handleAddTag(tagInput)}
-          >
-            Dodaj tag
-          </Button>
-        </div>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={isSubmitting || draft.tags.length >= 10}
+                onClick={() => handleAddTag(tagInput)}
+              >
+                Dodaj tag
+              </Button>
+            </div>
+          )}
+        </FormField>
 
         {suggestedTags.length > 0 && (
           <div className="preference-presets" aria-label="Podpowiedzi tagów">
