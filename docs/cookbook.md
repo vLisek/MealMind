@@ -24,6 +24,7 @@ przepisu publicznego.
 | PATCH | `/api/recipes/{recipe}` | Częściowa, transakcyjna aktualizacja własnego przepisu |
 | DELETE | `/api/recipes/{recipe}` | Usunięcie własnego przepisu wraz z plikiem zdjęcia |
 | GET | `/api/recipes/{recipe}/scaled` | Skalowanie ilości składników (`?servings=1..100`) bez zapisu |
+| GET | `/api/recipes/{recipe}/nutrition` | [Wartości odżywcze](recipe-nutrition.md) dla całego przepisu, jednej porcji i opcjonalnego `?servings=1..100` |
 | GET | `/api/recipes/{recipe}/image` | Pobranie zdjęcia przepisu zgodnie z własnością i widocznością |
 | POST | `/api/recipes/{recipe}/image` | Przesłanie lub bezpieczne zastąpienie zdjęcia (`multipart/form-data`) |
 | DELETE | `/api/recipes/{recipe}/image` | Usunięcie zdjęcia przepisu (idempotentne) |
@@ -35,7 +36,7 @@ przepisu publicznego.
   zwraca `422 validation_failed`.
 - `RecipePolicy` (bez globalnego `Gate::before`):
   - cudzy przepis `private` (także dla administratora) zwraca `404 not_found`
-    na wszystkich operacjach (`GET`, `PATCH`, `DELETE`, `/scaled`, `/image`);
+    na wszystkich operacjach (`GET`, `PATCH`, `DELETE`, `/scaled`, `/nutrition`, `/image`);
   - cudzy przepis `public` lub systemowy (`owner_type = 'system'`) jest dostępny
     do odczytu i skalowania, natomiast modyfikacja/usunięcie zwraca `403 forbidden`.
 - Zapis i aktualizacja przepisu odbywają się w jednej transakcji PostgreSQL

@@ -230,8 +230,8 @@ dezaktualizuje więc zapisanych wartości.
   składników przepisu.
 
 #47 i #52 wywołują `apply()` przy każdej zmianie ilości lub jednostki. Klient
-API nie przesyła tych pól. #48 i planer liczą gramy na bieżąco przez
-`toGrams()` z `quantity` i `unit`, a nie z wartości znormalizowanych.
+API nie przesyła tych pól. #48 wylicza gramy na bieżąco z `quantity` i `unit`,
+przekazując do `convert()` jednostkę bazową masy z tego samego odczytu co przepis.
 
 ## 6. Skalowanie porcji
 

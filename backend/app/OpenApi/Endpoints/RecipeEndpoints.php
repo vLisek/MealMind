@@ -238,6 +238,32 @@ use OpenApi\Spec as OA;
     ]
 )]
 #[OA\Operation\Get(
+    path: '/recipes/{recipe}/nutrition',
+    operationId: 'getRecipeNutrition',
+    summary: 'Wartości odżywcze przepisu',
+    description: 'Oblicza wartości dla całego przepisu, jednej porcji i docelowej liczby porcji. Braki danych są opisane w odpowiedzi 200. Limit: 60 żądań na minutę (authenticated-api).',
+    tags: ['Recipes'],
+    security: [
+        new OA\Security\Requirement(scheme: 'bearerAuth'),
+    ],
+    parameters: [
+        new OA\Parameter(ref: '#/components/parameters/RecipeId'),
+        new OA\Parameter(ref: '#/components/parameters/RecipeNutritionServings'),
+    ],
+    responses: [
+        new OA\Response(
+            response: 200,
+            description: 'Obliczone wartości odżywcze wraz z informacją o ich kompletności.',
+            content: new OA\Schema(ref: '#/components/schemas/RecipeNutritionResponse')
+        ),
+        new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
+        new OA\Response(response: 404, ref: '#/components/responses/NotFound'),
+        new OA\Response(response: 422, ref: '#/components/responses/UnprocessableEntity'),
+        new OA\Response(response: 429, ref: '#/components/responses/TooManyRequests'),
+        new OA\Response(response: 500, ref: '#/components/responses/InternalServerError'),
+    ]
+)]
+#[OA\Operation\Get(
     path: '/recipes/{recipe}/image',
     operationId: 'getRecipeImage',
     summary: 'Pobranie zdjęcia przepisu',

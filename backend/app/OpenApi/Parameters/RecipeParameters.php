@@ -99,6 +99,15 @@ use OpenApi\Spec as OA;
     example: 6
 )]
 #[OA\Parameter(
+    component: 'RecipeNutritionServings',
+    name: 'servings',
+    in: 'query',
+    required: false,
+    description: 'Docelowa liczba porcji. Domyślnie przyjmuje bazową liczbę porcji przepisu.',
+    schema: new OA\Schema(type: 'integer', minimum: 1, maximum: 100),
+    example: 6
+)]
+#[OA\Parameter(
     component: 'UnitDimensionFilter',
     name: 'dimension',
     in: 'query',

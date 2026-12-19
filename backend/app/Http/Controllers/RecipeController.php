@@ -3,13 +3,16 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\IndexRecipesRequest;
+use App\Http\Requests\RecipeNutritionRequest;
 use App\Http\Requests\ScaleRecipeRequest;
 use App\Http\Requests\StoreRecipeRequest;
 use App\Http\Requests\UpdateRecipeRequest;
 use App\Http\Resources\RecipeDetailResource;
+use App\Http\Resources\RecipeNutritionResource;
 use App\Http\Resources\RecipeResource;
 use App\Http\Resources\ScaledRecipeResource;
 use App\Models\Recipe;
+use App\Services\Recipes\RecipeNutritionCalculator;
 use App\Services\Recipes\RecipeScaler;
 use App\Services\Recipes\RecipeSearch;
 use App\Services\Recipes\RecipeService;
@@ -82,6 +85,17 @@ class RecipeController extends Controller
 
         return response()->json([
             'data' => (new ScaledRecipeResource($recipe->id, $scaled))->resolve($request),
+        ])->header('Cache-Control', 'no-store');
+    }
+
+    public function nutrition(
+        RecipeNutritionRequest $request,
+        RecipeNutritionCalculator $calculator,
+    ): JsonResponse {
+        $nutrition = $calculator->calculate($request->snapshot(), $request->targetServings());
+
+        return response()->json([
+            'data' => (new RecipeNutritionResource($nutrition))->resolve($request),
         ])->header('Cache-Control', 'no-store');
     }
 

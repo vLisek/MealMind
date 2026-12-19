@@ -387,6 +387,88 @@ use OpenApi\Spec as OA;
     ]
 )]
 #[OA\Schema(
+    component: 'RecipeNutritionStatus',
+    type: 'string',
+    enum: ['complete', 'partial', 'unavailable']
+)]
+#[OA\Schema(
+    component: 'RecipeNutritionValue',
+    type: 'object',
+    required: ['value', 'status'],
+    properties: [
+        'value' => new OA\Schema(
+            type: ['string', 'null'],
+            pattern: '^[0-9]+\.[0-9]{4}$',
+            description: 'Wartość w jednostce wskazanej nazwą pola. Tekst dziesiętny zaokrąglony HalfUp. Null oznacza brak wyniku.',
+            example: '30.0000'
+        ),
+        'status' => new OA\Schema(ref: '#/components/schemas/RecipeNutritionStatus'),
+    ]
+)]
+#[OA\Schema(
+    component: 'RecipeNutritionBreakdown',
+    type: 'object',
+    required: ['status', 'energy_kcal', 'protein_g', 'carbohydrates_g', 'fat_g'],
+    properties: [
+        'status' => new OA\Schema(ref: '#/components/schemas/RecipeNutritionStatus'),
+        'energy_kcal' => new OA\Schema(ref: '#/components/schemas/RecipeNutritionValue'),
+        'protein_g' => new OA\Schema(ref: '#/components/schemas/RecipeNutritionValue'),
+        'carbohydrates_g' => new OA\Schema(ref: '#/components/schemas/RecipeNutritionValue'),
+        'fat_g' => new OA\Schema(ref: '#/components/schemas/RecipeNutritionValue'),
+    ]
+)]
+#[OA\Schema(
+    component: 'RecipeNutritionIssue',
+    type: 'object',
+    required: ['code', 'recipe_ingredient_id', 'nutrients', 'scopes'],
+    properties: [
+        'code' => new OA\Schema(
+            type: 'string',
+            enum: [
+                'no_ingredients', 'missing_servings', 'missing_ingredient', 'missing_nutrition', 'missing_nutrient',
+                'missing_quantity', 'missing_unit', 'incompatible_units', 'missing_density',
+                'missing_unit_conversion', 'result_out_of_range',
+            ],
+            example: 'missing_nutrient'
+        ),
+        'recipe_ingredient_id' => new OA\Schema(type: ['integer', 'null'], description: 'Null dotyczy całego przepisu.', example: 17),
+        'nutrients' => new OA\Schema(
+            type: 'array',
+            items: new OA\Schema(type: 'string', enum: ['energy_kcal', 'protein_g', 'carbohydrates_g', 'fat_g'])
+        ),
+        'scopes' => new OA\Schema(
+            type: 'array',
+            items: new OA\Schema(type: 'string', enum: ['total', 'per_serving', 'for_target_servings'])
+        ),
+    ]
+)]
+#[OA\Schema(
+    component: 'RecipeNutritionResponse',
+    type: 'object',
+    required: ['data'],
+    properties: [
+        'data' => new OA\Schema(
+            type: 'object',
+            required: ['recipe_id', 'base_servings', 'target_servings', 'total', 'per_serving', 'for_target_servings', 'status', 'issues'],
+            properties: [
+                'recipe_id' => new OA\Schema(type: 'integer', example: 12),
+                'base_servings' => new OA\Schema(type: ['integer', 'null'], minimum: 1, example: 4),
+                'target_servings' => new OA\Schema(
+                    type: ['integer', 'null'],
+                    minimum: 1,
+                    description: 'Przy nieznanej bazowej liczbie porcji zwraca null.',
+                    example: 6
+                ),
+                'total' => new OA\Schema(ref: '#/components/schemas/RecipeNutritionBreakdown'),
+                'per_serving' => new OA\Schema(ref: '#/components/schemas/RecipeNutritionBreakdown'),
+                'for_target_servings' => new OA\Schema(ref: '#/components/schemas/RecipeNutritionBreakdown'),
+                'status' => new OA\Schema(ref: '#/components/schemas/RecipeNutritionStatus'),
+                'issues' => new OA\Schema(type: 'array', items: new OA\Schema(ref: '#/components/schemas/RecipeNutritionIssue')),
+            ]
+        ),
+    ]
+)]
+#[OA\Schema(
     component: 'ScaledRecipeResponse',
     type: 'object',
     required: ['data'],
