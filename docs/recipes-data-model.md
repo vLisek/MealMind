@@ -741,7 +741,7 @@ Słownik jednostek, konwersję, normalizację i skalowanie (#46) opisuje
 - **Brak rekordu w `ingredient_dietary_properties` jest równoznaczny ze stanem `unknown`** —
   nigdy nie oznacza potwierdzonego braku alergenu ani potwierdzonej zgodności z dietą.
 - **Historyczny status bez identyfikowalnego źródła ma efektywną wartość `unknown`.**
-  Konsumenci klasyfikacji, w tym przyszły klasyfikator produktów i przepisów, używają
+  Klasyfikator produktów i przepisów używa
   `IngredientDietaryProperty::effectiveStatus()`. Zapisany status pozostaje dostępny
   do weryfikacji. Zgłoszenie ze źródłem może uzupełnić taką ocenę.
 - Tagi (`recipe_tags`) i kategorie (`recipe_categories`) mają charakter organizacyjny i nie są
@@ -794,14 +794,59 @@ Cofanie obejmujące migracje klasyfikacji działa w jednej transakcji PostgreSQL
 Blokada tabeli przypisań pozostaje aktywna między krokami, a zmiany schematu i wpisów
 w tabeli migracji są zatwierdzane razem.
 
+### Reguły klasyfikacji produktów i przepisów
+
+`IngredientDietaryClassifier` interpretuje przypisania produktu w granicach przekazanego
+słownika. Brak przypisania, brak identyfikowalnego źródła i zapisane `unknown`, także po
+unieważnieniu, nie są przesłankami do potwierdzenia właściwości. W produkcie złożonym
+każda właściwość jest oceniana osobno według dostępnych danych o produkcie.
+
+Wegańska, wegetariańska i peskatariańska tworzą kolejność od najbardziej do najmniej
+restrykcyjnej. Udokumentowana obecność wołowiny lub wieprzowiny (`restriction:beef` lub
+`restriction:pork` ze statusem `present`) jest przesłanką niezgodności z każdą z tych
+trzech diet. Potwierdzona zgodność przechodzi w stronę mniej restrykcyjną, a potwierdzona
+niezgodność w stronę bardziej restrykcyjną. Sprzeczne przesłanki dają `unknown` i zachowują
+kody, statusy oraz źródła obu ocen. Ocena uczestnicząca w sprzeczności sama nie rozstrzyga
+wyniku innej diety. Niezależna, niesprzeczna przesłanka może go rozstrzygnąć, a informacja
+o sprzeczności pozostaje w powodach. `omnivore` zwraca `unknown` z powodem
+`unrestricted_diet`, a `flexitarian` z powodem `soft_preference`.
+
+`RecipeDietaryClassifier` stosuje następujące priorytety do statusów pozycji przepisu:
+
+| Typ | Statusy od najwyższego priorytetu |
+| --- | --- |
+| Dieta | `absent` → `unknown` → `present` |
+| Alergen lub nietolerancja | `present` → `may_contain` → `unknown` → `absent` |
+| Pozostałe ograniczenia | `present` → `unknown` → `absent` |
+
+Pusty przepis ma status `unknown` dla każdej właściwości. Pozycja opisowa bez referencji
+katalogowej daje `unknown`. Referencja katalogowa wskazuje dane również dla produktu
+nieaktywnego i pozycji z dodatkową nazwą źródłową. Powtórzenia produktu zachowują
+osobne identyfikatory pozycji. Ilość, kolejność i liczba porcji nie wpływają na wynik.
+
+Oba serwisy przyjmują wcześniej pobrany słownik (`DietaryProperty`) i przypisania
+(`IngredientDietaryProperty`). Klasyfikator przepisu przyjmuje dodatkowo pozycje
+(`RecipeIngredient`) oraz przypisania pogrupowane po ID produktu. Przekazywany słownik
+powinien zawierać wszystkie diety służące do wnioskowania. Serwisy wykonują obliczenia
+w pamięci, bez zapytań i bez przechowywania wyników pomiędzy wywołaniami. Odczyt aktualnego,
+spójnego zestawu danych należy do wywołującego.
+
+Wyniki są indeksowane po `type:code`. Każdy wynik zawiera status, powody oraz
+`decisiveRecipeIngredientIds` dla pozycji o statusie rozstrzygającym agregację.
+Powody zachowują także dane z pozostałych pozycji. Rozróżniają ocenę bezpośrednią,
+wniosek, sprzeczność i brak danych, a dla dowodu podają jego kod i źródło.
+Na przykład `may_contain` dla mleka może współistnieć z powodem `missing_ingredient`
+dla nieznanej pozycji. `may_contain` opisuje udokumentowaną możliwość obecności,
+a `absent` wymaga udokumentowanej nieobecności we wszystkich pozycjach.
+
 ---
 
 ## 17. Wartości pochodne i przygotowanie pod planer posiłków
 
 Tabela `recipes` **nie przechowuje** kolumn pochodnych (`total_calories`, `total_protein`,
 `calories_per_serving`, `average_rating`, `ratings_count`, `is_vegan` itp.) ani indywidualnej
-zgodności z profilem użytkownika. Wartości odżywcze są wyznaczane dynamicznie.
-Planowane klasyfikacje i agregaty ocen również korzystają z odczytu danych źródłowych:
+zgodności z profilem użytkownika. Wartości odżywcze i klasyfikacje są wyznaczane
+dynamicznie. Wartości pochodne korzystają z danych źródłowych:
 
 - `ingredient_nutrition` + `recipe_ingredients` + `units` / `ingredient_unit_conversions` + `recipes.servings` (#46, #48);
 - `ingredient_dietary_properties` (#49);
