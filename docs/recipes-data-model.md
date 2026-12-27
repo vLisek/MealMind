@@ -841,6 +841,35 @@ a `absent` wymaga udokumentowanej nieobecności we wszystkich pozycjach.
 
 ---
 
+### Zgodność z profilem użytkownika
+
+`RecipeCompatibilityEvaluator` przyjmuje aktualny profil, słownik, wynik
+`RecipeDietaryClassifier`, pozycje przepisu oraz wcześniej pobrane produkty i aliasy.
+Ocena jest wyznaczana przy każdym wywołaniu bez zapytań i zapisu wyniku.
+Profil zachowuje dotychczasowe listy tekstowe i przyjmuje własne wpisy.
+
+- Alergie, nietolerancje i ograniczenia są mapowane w ramach odpowiedniego typu.
+  Dokładny kod ma pierwszeństwo, a znormalizowana nazwa ze słownika lub kod zapisany
+  ze spacjami zamiast podkreśleń musi dawać jednoznaczne dopasowanie.
+- `food_restrictions` obsługuje również dokładną nazwę lub alias produktu i zapis
+  `ingredient:<id>`. Wywołujący przekazuje wszystkie dokładne dopasowania z katalogu,
+  także nieaktywne i niewystępujące w przepisie. Wpis pasujący zarazem do właściwości
+  i produktu jest oceniany w obu znaczeniach. Przy `ingredient:<id>` pasująca pozycja
+  sama potwierdza obecność produktu. Pozycje opisowe i pusty przepis nie potwierdzają
+  nieobecności. Ocena dotyczy referencji katalogowych w pozycjach przepisu.
+- `vegan`, `vegetarian` i `pescatarian` są wymaganiami twardymi. `omnivore` nie
+  dodaje ograniczenia. Dla `flexitarian` zgodność wegetariańska jest miękką
+  preferencją. `food_preferences` korzysta z opcjonalnych faktów przekazanych
+  przez wywołującego. Dla preferencji `false` oznacza niespełnienie, a `null` brak
+  podstaw do oceny. Preferencje nie zmieniają statusu zgodności.
+
+Priorytet to `incompatible` → `unknown` → `compatible`. Potwierdzona i potencjalna
+obecność alergenu lub czynnika nietolerancji powoduje niezgodność, z odrębnymi
+powodami. Nierozpoznane, niejednoznaczne i nierozstrzygnięte wymagania dają
+`unknown`, chyba że inne wymaganie jest naruszone. Wynik zachowuje oceny źródłowe
+i identyfikatory pozycji. Jest oceną na podstawie dostępnych danych, bez gwarancji
+bezpieczeństwa zdrowotnego.
+
 ## 17. Wartości pochodne i przygotowanie pod planer posiłków
 
 Tabela `recipes` **nie przechowuje** kolumn pochodnych (`total_calories`, `total_protein`,
