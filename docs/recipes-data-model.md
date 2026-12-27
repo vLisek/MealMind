@@ -21,7 +21,7 @@ Model zapewnia wspólny, relacyjny fundament w PostgreSQL 18 dla:
 - centralnego słownika jednostek miary (masa, objętość, ilość), aliasów oraz przeliczników produktowych;
 - książki kucharskiej, publicznego katalogu przepisów, składników, kroków, kategorii, tagów i metadanych zdjęć;
 - modelu własności (`user` / `system`), widoczności (`private` / `public`) i niezależnych kopii przepisów importowanych;
-- trójstanowej klasyfikacji dietetycznej (`present` / `absent` / `unknown`) kompatybilnej z `user_profiles`;
+- właściwości dietetycznych produktów (`present` / `absent` / `may_contain` / `unknown`) zgodnych z kodami `user_profiles`;
 - ocen i komentarzy użytkowników.
 
 Model przygotowuje strukturę możliwą do wykorzystania przez przyszłe moduły
@@ -48,7 +48,7 @@ dietetycznej, zarządzanie plikami zdjęć oraz przygotowanie pełnego zestawu 2
 | `unit_aliases` | `App\Models\UnitAlias` | Alternatywne oznaczenia jednostek (PL/EN) |
 | `ingredient_unit_conversions` | `App\Models\IngredientUnitConversion` | Przeliczniki jednostek zależne od produktu |
 | `dietary_properties` | `App\Models\DietaryProperty` | Słownik właściwości dietetycznych |
-| `ingredient_dietary_properties` | `App\Models\IngredientDietaryProperty` | Trójstanowe przypisanie właściwości do produktu |
+| `ingredient_dietary_properties` | `App\Models\IngredientDietaryProperty` | Przypisanie właściwości do produktu wraz ze stanem i źródłem |
 | `recipes` | `App\Models\Recipe` | Przepisy użytkowników i systemowe przepisy katalogowe |
 | `recipe_ingredients` | `App\Models\RecipeIngredient` | Składniki konkretnego przepisu (katalogowe i opisowe) |
 | `recipe_steps` | `App\Models\RecipeStep` | Uporządkowane kroki przygotowania |
@@ -71,7 +71,7 @@ oraz klucz główny `ingredient_id` (`$incrementing = false`).
 | `RecipeVisibility` | `private`, `public` | `recipes.visibility` |
 | `RecipeSource` | `manual`, `themealdb` | `recipes.source` |
 | `DietaryPropertyType` | `diet`, `allergen`, `intolerance`, `restriction` | `dietary_properties.type` |
-| `DietaryPropertyStatus` | `present`, `absent`, `unknown` | `ingredient_dietary_properties.status` |
+| `DietaryPropertyStatus` | `present`, `absent`, `may_contain`, `unknown` | `ingredient_dietary_properties.status` |
 
 Istniejące enumy M02 (`DietType`, `NutritionGoal`, `UserRole`) pozostają bez zmian.
 Pola z założenia rozszerzalne (np. `ingredient_sources.source`, `ingredient_nutrition.source`)
@@ -200,7 +200,7 @@ lub różne źródła mogą współistnieć w katalogu.
 | `id` | `BIGINT` | NIE | auto | Klucz główny |
 | `ingredient_id` | `BIGINT` | NIE | — | FK → `ingredients.id` (`ON DELETE CASCADE`) |
 | `dietary_property_id` | `BIGINT` | NIE | — | FK → `dietary_properties.id` (`ON DELETE RESTRICT`) |
-| `status` | `VARCHAR(32)` | NIE | — | `present`, `absent`, `unknown` |
+| `status` | `VARCHAR(32)` | NIE | — | `present`, `absent`, `may_contain`, `unknown` |
 | `source` | `VARCHAR(255)` | TAK | `NULL` | Pochodzenie oceny klasyfikacyjnej |
 | `notes` | `TEXT` | TAK | `NULL` | Dodatkowe uwagi klasyfikacyjne |
 | `created_at` | `TIMESTAMPTZ` | NIE | — | Czas utworzenia |
@@ -737,10 +737,62 @@ Słownik jednostek, konwersję, normalizację i skalowanie (#46) opisuje
 - Semantyka `DietaryPropertyStatus` w `ingredient_dietary_properties`:
   - dla `allergen`, `intolerance`, `restriction`: `present` = potwierdzona obecność, `absent` = potwierdzony brak, `unknown` = brak danych;
   - dla `diet`: `present` = potwierdzona zgodność z dietą, `absent` = potwierdzona niezgodność, `unknown` = brak danych.
+  - `may_contain` oznacza udokumentowaną możliwość obecności i jest dostępny dla `allergen` oraz `intolerance`.
 - **Brak rekordu w `ingredient_dietary_properties` jest równoznaczny ze stanem `unknown`** —
   nigdy nie oznacza potwierdzonego braku alergenu ani potwierdzonej zgodności z dietą.
+- **Historyczny status bez identyfikowalnego źródła ma efektywną wartość `unknown`.**
+  Konsumenci klasyfikacji, w tym przyszły klasyfikator produktów i przepisów, używają
+  `IngredientDietaryProperty::effectiveStatus()`. Zapisany status pozostaje dostępny
+  do weryfikacji. Zgłoszenie ze źródłem może uzupełnić taką ocenę.
 - Tagi (`recipe_tags`) i kategorie (`recipe_categories`) mają charakter organizacyjny i nie są
   źródłem wiarygodnej klasyfikacji dietetycznej.
+
+`DietaryPropertySeeder` dodaje brakujące definicje słownika podczas domyślnego seedowania.
+Na istniejącej bazie można uruchomić go osobno poleceniem
+`php artisan db:seed --class=DietaryPropertySeeder`. Definicje odpowiadają podpowiedziom profilu,
+który nadal przyjmuje własne wpisy. Słownik zawiera definicje właściwości, a przykładowe
+przypisania do produktów tworzy osobny `RecipesDataTestSeeder` w środowisku lokalnym i testowym.
+
+Kontrolowany zapis produktu odbywa się przez `IngredientDietaryPropertyWriter`, który
+waliduje typ i status. Dla `present`, `absent` i `may_contain` wymaga identyfikatora dowodu
+w `source`, np. referencji do etykiety lub przeglądu. `notes` może uzupełniać dowód.
+Czytelność i wiarygodność referencji ocenia dostawca danych. Zapis używa blokady produktu
+`FOR NO KEY UPDATE`, która szereguje operacje serwisu i współdziała z blokadą klucza
+obcego przy bezpośrednim insercie. Jeśli taki insert wygra, serwis odczytuje zapisany
+rekord i stosuje reguły konfliktów. Ocena ze źródłem może uzupełnić zwykłe `unknown`.
+Kolejne `unknown` zachowuje ocenę
+udokumentowaną. Przy tym samym statusie i źródle można doprecyzować notatkę, a przy
+tym samym statusie można też uzupełnić brakujące źródło historycznego rekordu.
+Jeżeli zwykły zapis pomija `notes`, istniejąca notatka pozostaje w rekordzie przy tym
+samym statusie. Przy zmianie statusu oceny bez źródła zapisywana jest wyłącznie notatka
+przekazana w nowym zgłoszeniu.
+Zgodna ocena z innego źródła zachowuje istniejący wpis. Sprzeczne udokumentowane statusy,
+również zgłoszone z tego samego źródła, zgłaszają `DietaryClassificationConflict`.
+Wyjątek udostępnia identyfikatory produktu i właściwości oraz status i źródło obu ocen.
+
+Świadoma korekta korzysta z `readForCorrection()` i `correct()`. Wymaga źródła i uzasadnienia,
+także przy unieważnieniu oceny przez ustawienie `unknown`. Serwis blokuje produkt i przypisanie,
+a wersje odczytane do przeglądu porównuje z bieżącymi wersjami przypisania i definicji
+właściwości w PostgreSQL (`xmin` i `ctid`). Zmiana któregokolwiek wiersza, w tym kodu
+właściwości, wymaga ponownego odczytu. Zmiana oceny i zapis stanu przed i po
+korekcie, uzasadnienia oraz czasu w `ingredient_dietary_property_corrections` są atomowe.
+Historia jest powiązana z przypisaniem i usuwana razem z nim.
+Po świadomym unieważnieniu kolejne zwykłe zgłoszenie oceny wywołuje konflikt.
+Ocena oparta na nowych dowodach wymaga wówczas kolejnej jawnej korekty.
+
+PostgreSQL wymaga źródła dla nowych lub aktualizowanych ocen innych niż `unknown`.
+Ograniczenie `CHECK ... NOT VALID` zachowuje historyczne rekordy bez źródła. Przy ich aktualizacji
+trzeba uzupełnić źródło albo zmienić status na `unknown`. Generowane kolumny oraz złożony klucz
+obcy wymuszają dozwolone typy `may_contain`, również przy zmianie typu właściwości.
+PHP i PostgreSQL stosują ten sam zestaw białych znaków Unicode przy sprawdzaniu źródła,
+w tym U+00A0 przy kolacji `C`.
+Historyczna migracja tworzy wyłącznie stany `present`, `absent` i `unknown`. Stan `may_contain`
+dodaje osobna migracja. Przy `migrate:rollback --step=3` pierwsza cofana migracja
+sprawdza przypisania `may_contain` i historię korekt. Gdy którekolwiek z nich istnieją,
+blokuje rollback przed usunięciem tabeli lub ograniczeń.
+Cofanie obejmujące migracje klasyfikacji działa w jednej transakcji PostgreSQL.
+Blokada tabeli przypisań pozostaje aktywna między krokami, a zmiany schematu i wpisów
+w tabeli migracji są zatwierdzane razem.
 
 ---
 
@@ -748,7 +800,8 @@ Słownik jednostek, konwersję, normalizację i skalowanie (#46) opisuje
 
 Tabela `recipes` **nie przechowuje** kolumn pochodnych (`total_calories`, `total_protein`,
 `calories_per_serving`, `average_rating`, `ratings_count`, `is_vegan` itp.) ani indywidualnej
-zgodności z profilem użytkownika. Wartości wyznaczane są dynamicznie na podstawie:
+zgodności z profilem użytkownika. Wartości odżywcze są wyznaczane dynamicznie.
+Planowane klasyfikacje i agregaty ocen również korzystają z odczytu danych źródłowych:
 
 - `ingredient_nutrition` + `recipe_ingredients` + `units` / `ingredient_unit_conversions` + `recipes.servings` (#46, #48);
 - `ingredient_dietary_properties` (#49);

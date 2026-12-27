@@ -17,6 +17,7 @@ class DatabaseSeeder extends Seeder
     {
         $this->call(UnitSeeder::class);
         $this->call(RecipeCategorySeeder::class);
+        $this->call(DietaryPropertySeeder::class);
 
         // User::factory(10)->withProfile()->create();
 

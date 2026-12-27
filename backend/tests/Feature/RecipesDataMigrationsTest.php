@@ -2,14 +2,26 @@
 
 namespace Tests\Feature;
 
+use App\Enums\DietaryPropertyStatus;
+use App\Models\DietaryProperty;
+use App\Models\Ingredient;
+use App\Models\IngredientDietaryProperty;
 use App\Models\User;
+use App\Services\Ingredients\IngredientDietaryPropertyWriter;
+use Illuminate\Database\Connection;
+use Illuminate\Database\Events\MigrationStarted;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use RuntimeException;
+use Tests\Concerns\AssertsDatabaseRejections;
 use Tests\TestCase;
 
 class RecipesDataMigrationsTest extends TestCase
 {
+    use AssertsDatabaseRejections;
+
     /**
      * @var list<string>
      */
@@ -307,6 +319,7 @@ class RecipesDataMigrationsTest extends TestCase
                 'diet_type' => 'vegetarian',
                 'daily_calorie_target' => 2100,
             ], $isolatedConnection);
+            $this->assertDietaryUpgradeMatchesFreshInstallation($isolatedConnection, $originalDefault);
         } finally {
             DB::setDefaultConnection($originalDefault);
             config(['database.default' => $originalDefault]);
@@ -315,5 +328,146 @@ class RecipesDataMigrationsTest extends TestCase
             config(["database.connections.{$isolatedConnection}" => null]);
             DB::connection($originalDefault)->statement("DROP SCHEMA IF EXISTS \"{$schema}\" CASCADE");
         }
+    }
+
+    private function assertDietaryUpgradeMatchesFreshInstallation(string $upgraded, string $original): void
+    {
+        $property = DietaryProperty::factory()->allergen()->create();
+        $legacy = IngredientDietaryProperty::factory()->for($property)->absent()->create(['source' => null]);
+        $before = $legacy->refresh()->getAttributes();
+        $this->assertDatabaseRejects(
+            fn () => $legacy->update(['status' => 'may_contain', 'source' => 'test:label']),
+            self::SQLSTATE_CHECK_VIOLATION,
+        );
+
+        $this->assertSame(0, Artisan::call('migrate', ['--database' => $upgraded]));
+        $this->assertSame($before, array_intersect_key($legacy->refresh()->getAttributes(), $before));
+        $this->assertDatabaseRejects(
+            fn () => $legacy->update(['notes' => 'Still missing a source.']),
+            self::SQLSTATE_CHECK_VIOLATION,
+        );
+        $writer = app(IngredientDietaryPropertyWriter::class);
+        $writer->correct($writer->readForCorrection($legacy->id), DietaryPropertyStatus::MayContain, 'test:label', 'Reviewed the replacement label.');
+        $this->assertSame('may_contain', $legacy->fresh()->status->value);
+        $this->assertDietaryRollbackLeavesHistoryAndSchemaIntact(DB::connection($upgraded));
+
+        $fresh = 'pgsql_dietary_fresh';
+        $schema = 'dietary_fresh_'.bin2hex(random_bytes(6));
+        DB::connection($original)->statement("CREATE SCHEMA \"{$schema}\"");
+        try {
+            config(["database.connections.{$fresh}" => array_replace(config("database.connections.{$original}"), ['search_path' => $schema])]);
+            $this->assertSame(0, Artisan::call('migrate', ['--database' => $fresh]));
+            $this->assertSame($this->dietarySchema(DB::connection($fresh)), $this->dietarySchema(DB::connection($upgraded)));
+            $this->assertDietaryRollbackBlocksInsertsBetweenSteps($fresh);
+        } finally {
+            DB::purge($fresh);
+            config(["database.connections.{$fresh}" => null]);
+            DB::connection($original)->statement("DROP SCHEMA \"{$schema}\" CASCADE");
+        }
+    }
+
+    private function assertDietaryRollbackBlocksInsertsBetweenSteps(string $connection): void
+    {
+        $contender = 'pgsql_dietary_rollback_contender';
+        config(["database.connections.{$contender}" => config("database.connections.{$connection}")]);
+        $ingredient = Ingredient::factory()->connection($connection)->create();
+        $property = DietaryProperty::factory()->connection($connection)->allergen()->create();
+        $insert = fn () => DB::connection($contender)->table('ingredient_dietary_properties')->insert([
+            'ingredient_id' => $ingredient->id,
+            'dietary_property_id' => $property->id,
+            'status' => 'may_contain',
+            'source' => 'test:label',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $insertState = null;
+        $failBetweenSteps = true;
+        app('events')->listen(MigrationStarted::class, function (MigrationStarted $event) use ($contender, $insert, &$insertState, &$failBetweenSteps): void {
+            if ($event->method !== 'down' || $event->name !== '2026_12_27_100100_enforce_dietary_assessment_integrity') {
+                return;
+            }
+
+            try {
+                DB::connection($contender)->transaction(function () use ($contender, $insert): void {
+                    DB::connection($contender)->statement("SET LOCAL lock_timeout = '500ms'");
+                    $insert();
+                });
+                $insertState = 'inserted';
+            } catch (QueryException $exception) {
+                $insertState = $exception->getCode();
+            }
+            if ($failBetweenSteps) {
+                throw new RuntimeException('Simulated failure between dietary rollback steps.');
+            }
+        });
+
+        try {
+            $database = DB::connection($connection);
+            $schema = $this->dietarySchema($database);
+            $migrations = $database->table('migrations')->orderBy('id')->pluck('migration')->all();
+            try {
+                Artisan::call('migrate:rollback', ['--database' => $connection, '--step' => 3]);
+                $this->fail('The simulated interruption should stop the rollback.');
+            } catch (RuntimeException $exception) {
+                $this->assertSame('Simulated failure between dietary rollback steps.', $exception->getMessage());
+            }
+            $this->assertSame('55P03', $insertState, 'The independent insert must wait until the rollback completes.');
+            $this->assertSame($schema, $this->dietarySchema($database));
+            $this->assertSame($migrations, $database->table('migrations')->orderBy('id')->pluck('migration')->all());
+
+            $failBetweenSteps = false;
+            $insertState = null;
+            $this->assertSame(0, Artisan::call('migrate:rollback', ['--database' => $connection, '--step' => 3]));
+            $this->assertSame('55P03', $insertState, 'The independent insert must wait for the rollback guard.');
+            $this->assertFalse(Schema::connection($connection)->hasTable('ingredient_dietary_property_corrections'));
+            $this->assertFalse(Schema::connection($connection)->hasColumn('ingredient_dietary_properties', 'requires_may_contain'));
+            $this->assertSame(0, $database->table('migrations')->where('migration', 'like', '2026_12_27_100%')->count());
+
+            try {
+                $insert();
+                $this->fail('The restored status constraint should reject may_contain.');
+            } catch (QueryException $exception) {
+                $this->assertSame(self::SQLSTATE_CHECK_VIOLATION, $exception->getCode());
+            }
+        } finally {
+            DB::purge($contender);
+            config(["database.connections.{$contender}" => null]);
+        }
+    }
+
+    private function assertDietaryRollbackLeavesHistoryAndSchemaIntact(Connection $connection): void
+    {
+        $schema = $this->dietarySchema($connection);
+        $history = (array) $connection->table('ingredient_dietary_property_corrections')->sole();
+        $migrations = $connection->table('migrations')->orderBy('id')->pluck('migration')->all();
+        try {
+            Artisan::call('migrate:rollback', ['--database' => $connection->getName(), '--step' => 3]);
+            $this->fail('The three-step rollback should have been blocked.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('Dietary assessment rollback blocked: may_contain assessments still exist.', $exception->getMessage());
+        }
+
+        $this->assertSame($schema, $this->dietarySchema($connection));
+        $this->assertSame($history, (array) $connection->table('ingredient_dietary_property_corrections')->sole());
+        $this->assertSame($migrations, $connection->table('migrations')->orderBy('id')->pluck('migration')->all());
+    }
+
+    private function dietarySchema(Connection $connection): array
+    {
+        return array_map(static fn (object $row): array => (array) $row, $connection->select("
+            SELECT relname, conname, pg_get_constraintdef(pg_constraint.oid) AS definition
+            FROM pg_constraint
+            JOIN pg_class ON pg_class.oid = conrelid
+            JOIN pg_namespace ON pg_namespace.oid = pg_class.relnamespace
+            WHERE nspname = current_schema()
+                AND relname IN ('dietary_properties', 'ingredient_dietary_properties', 'ingredient_dietary_property_corrections')
+            UNION ALL
+            SELECT table_name, column_name, generation_expression
+            FROM information_schema.columns
+            WHERE table_schema = current_schema()
+                AND table_name IN ('dietary_properties', 'ingredient_dietary_properties')
+                AND is_generated = 'ALWAYS'
+            ORDER BY 1, 2
+        "));
     }
 }

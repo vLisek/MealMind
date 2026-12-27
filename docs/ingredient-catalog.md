@@ -86,6 +86,9 @@ pozostaje `NULL`.
 Energia w kJ (1062) i energie Atwatera (2047, 2048) nie są używane. Brakującej
 energii nie wylicza się z makroskładników. Import nie przenosi gęstości,
 porcji, alergenów ani klasyfikacji dietetycznej i nie tłumaczy nazw.
+Ponowny import zachowuje przypisania właściwości dietetycznych produktu wraz z ich
+źródłami. Dla nowo zaimportowanego produktu brak przypisania oznacza brak informacji.
+Kontrolowany zapis klasyfikacji opisuje [model danych](recipes-data-model.md#16-klasyfikacja-dietetyczna-i-zgodność-z-profilem-użytkownika).
 
 ## 3. Wartości liczbowe i kompletność
 

@@ -3,7 +3,6 @@
 namespace Database\Seeders;
 
 use App\Enums\DietaryPropertyStatus;
-use App\Enums\DietaryPropertyType;
 use App\Enums\RecipeOwnerType;
 use App\Enums\RecipeSource;
 use App\Enums\RecipeVisibility;
@@ -104,36 +103,11 @@ class RecipesDataTestSeeder extends Seeder
      */
     private function seedDietaryProperties(): array
     {
-        $definitions = [
-            ['type' => DietaryPropertyType::Diet, 'code' => 'vegan', 'name' => 'Wegańska'],
-            ['type' => DietaryPropertyType::Diet, 'code' => 'vegetarian', 'name' => 'Wegetariańska'],
-            ['type' => DietaryPropertyType::Diet, 'code' => 'pescatarian', 'name' => 'Pescetariańska'],
-            ['type' => DietaryPropertyType::Allergen, 'code' => 'milk', 'name' => 'Mleko'],
-            ['type' => DietaryPropertyType::Allergen, 'code' => 'eggs', 'name' => 'Jaja'],
-            ['type' => DietaryPropertyType::Allergen, 'code' => 'peanuts', 'name' => 'Orzeszki ziemne'],
-            ['type' => DietaryPropertyType::Allergen, 'code' => 'gluten', 'name' => 'Gluten (alergen)'],
-            ['type' => DietaryPropertyType::Intolerance, 'code' => 'lactose', 'name' => 'Laktoza'],
-            ['type' => DietaryPropertyType::Intolerance, 'code' => 'gluten', 'name' => 'Gluten (nietolerancja)'],
-            ['type' => DietaryPropertyType::Restriction, 'code' => 'pork', 'name' => 'Wieprzowina'],
-        ];
+        $this->call(DietaryPropertySeeder::class);
 
-        $properties = [];
-
-        foreach ($definitions as $definition) {
-            $property = DietaryProperty::query()->firstOrCreate(
-                [
-                    'type' => $definition['type']->value,
-                    'code' => $definition['code'],
-                ],
-                [
-                    'name' => $definition['name'],
-                    'description' => 'Syntetyczny wpis testowy dla weryfikacji modelu M03.',
-                ]
-            );
-            $properties[$definition['type']->value.':'.$definition['code']] = $property;
-        }
-
-        return $properties;
+        return DietaryProperty::query()->get()
+            ->keyBy(fn (DietaryProperty $property): string => $property->type->value.':'.$property->code)
+            ->all();
     }
 
     /**
@@ -164,6 +138,8 @@ class RecipesDataTestSeeder extends Seeder
         ]);
         $this->ensureDietaryProperty($oliveOil, $properties['diet:vegan'], DietaryPropertyStatus::Present);
         $this->ensureDietaryProperty($oliveOil, $properties['allergen:milk'], DietaryPropertyStatus::Absent);
+        $this->ensureDietaryProperty($oliveOil, $properties['intolerance:lactose'], DietaryPropertyStatus::Absent);
+        $this->ensureDietaryProperty($oliveOil, $properties['restriction:pork'], DietaryPropertyStatus::Absent);
 
         // 2. Egg (test): product-specific piece -> grams conversion + allergen
         $egg = Ingredient::query()->firstOrCreate(
@@ -255,6 +231,7 @@ class RecipesDataTestSeeder extends Seeder
             ]
         );
         $this->ensureDietaryProperty($basil, $properties['allergen:peanuts'], DietaryPropertyStatus::Unknown);
+        $this->ensureDietaryProperty($basil, $properties['allergen:milk'], DietaryPropertyStatus::MayContain);
 
         return [
             'olive_oil' => $oliveOil,
