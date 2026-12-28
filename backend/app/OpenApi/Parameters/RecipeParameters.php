@@ -9,8 +9,8 @@ use OpenApi\Spec as OA;
     name: 'recipe',
     in: 'path',
     required: true,
-    description: 'Identyfikator przepisu (dodatnia liczba całkowita). Nieznany lub cudzy prywatny przepis zwraca HTTP 404.',
-    schema: new OA\Schema(type: 'integer', format: 'int64', minimum: 1),
+    description: 'Identyfikator przepisu (od 1 do 18 cyfr, bez zera wiodącego). Nieznany lub cudzy prywatny przepis zwraca HTTP 404.',
+    schema: new OA\Schema(type: 'integer', format: 'int64', minimum: 1, maximum: 999_999_999_999_999_999),
     example: 42
 )]
 #[OA\Parameter(

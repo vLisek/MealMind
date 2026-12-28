@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Database\DietaryRollbackMigrator;
 use App\Exceptions\Auth\InvalidAccessToken;
 use App\Models\Ingredient;
 use App\Models\Recipe;
@@ -26,7 +27,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->extend('migrator', fn ($migrator, $app) => new DietaryRollbackMigrator(
+            $migrator->getRepository(), $app['db'], $app['files'], $app['events'],
+        ));
     }
 
     /**

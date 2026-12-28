@@ -3,9 +3,12 @@
 namespace Tests\Feature;
 
 use App\Console\Commands\ImportUsdaIngredients;
+use App\Enums\DietaryPropertyStatus;
+use App\Models\DietaryProperty;
 use App\Models\Ingredient;
 use App\Models\IngredientNutrition;
 use App\Models\IngredientSource;
+use App\Services\Ingredients\IngredientDietaryPropertyWriter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -259,6 +262,15 @@ class ImportUsdaIngredientsTest extends TestCase
             'is_active' => false,
         ]);
         $renamed->aliases()->create(['name' => 'Masełko', 'normalized_name' => 'maselko', 'locale' => 'pl']);
+        $property = DietaryProperty::factory()->allergen()->create(['code' => 'milk']);
+        $assessment = app(IngredientDietaryPropertyWriter::class)->write(
+            $renamed->id,
+            $property->id,
+            DietaryPropertyStatus::MayContain,
+            'test:label:100',
+            'Synthetic precautionary statement',
+        );
+        $before = $assessment->refresh()->getAttributes();
 
         $this->takeOverNutrition($this->product('200'), ['energy_kcal' => '25']);
         $this->takeOverNutrition($this->product('300'), [
@@ -286,6 +298,8 @@ class ImportUsdaIngredientsTest extends TestCase
         $this->assertSame(1, $renamed->aliases()->count());
         $this->assertSame('New name', $renamed->sources()->sole()->source_name);
         $this->assertSame('11.0000', $renamed->nutrition->energy_kcal);
+        $this->assertSame($before, $renamed->dietaryProperties()->sole()->getAttributes());
+        $this->assertFalse($this->product('200')->dietaryProperties()->exists());
 
         foreach (['200' => '25.0000', '300' => null] as $externalId => $energy) {
             $product = $this->product((string) $externalId);

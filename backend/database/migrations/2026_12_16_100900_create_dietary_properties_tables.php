@@ -1,7 +1,5 @@
 <?php
 
-use App\Enums\DietaryPropertyStatus;
-use App\Enums\DietaryPropertyType;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -23,15 +21,10 @@ return new class extends Migration
             $table->unique(['type', 'code'], 'dietary_properties_type_code_unique');
         });
 
-        $types = implode(', ', array_map(
-            static fn (string $value): string => "'{$value}'",
-            DietaryPropertyType::values()
-        ));
-
         DB::statement("
             ALTER TABLE dietary_properties
             ADD CONSTRAINT dietary_properties_type_check
-            CHECK (type IN ({$types}))
+            CHECK (type IN ('diet', 'allergen', 'intolerance', 'restriction'))
         ");
 
         DB::statement("
@@ -70,15 +63,10 @@ return new class extends Migration
             );
         });
 
-        $statuses = implode(', ', array_map(
-            static fn (string $value): string => "'{$value}'",
-            DietaryPropertyStatus::values()
-        ));
-
         DB::statement("
             ALTER TABLE ingredient_dietary_properties
             ADD CONSTRAINT ingredient_dietary_properties_status_check
-            CHECK (status IN ({$statuses}))
+            CHECK (status IN ('present', 'absent', 'unknown'))
         ");
 
         DB::statement("

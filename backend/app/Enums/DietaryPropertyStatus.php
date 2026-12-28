@@ -6,6 +6,7 @@ enum DietaryPropertyStatus: string
 {
     case Present = 'present';
     case Absent = 'absent';
+    case MayContain = 'may_contain';
     case Unknown = 'unknown';
 
     /**

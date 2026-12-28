@@ -120,6 +120,7 @@ class DietaryPropertiesReviewsAndDeletionTest extends TestCase
                 'ingredient_id' => $ingredient->id,
                 'dietary_property_id' => $vegan->id,
                 'status' => DietaryPropertyStatus::Absent->value,
+                'source' => 'manual_review',
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);

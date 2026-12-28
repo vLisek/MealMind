@@ -21,6 +21,25 @@ class IngredientDietaryProperty extends Model
 {
     use HasFactory;
 
+    public function effectiveStatus(): DietaryPropertyStatus
+    {
+        return $this->source !== null && self::normalizeSource($this->source) !== null
+            ? $this->status
+            : DietaryPropertyStatus::Unknown;
+    }
+
+    public static function normalizeSource(string $source): ?string
+    {
+        // Unicode White_Space, independent of the runtime locale. The database CHECK uses the same set.
+        $space = '[\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]';
+        $source = preg_replace("/\A{$space}+|{$space}+\z/u", '', $source);
+        if ($source === null || $source === '' || mb_strlen($source, 'UTF-8') > 255 || preg_match('/\p{Cc}/u', $source) === 1) {
+            return null;
+        }
+
+        return $source;
+    }
+
     /**
      * @return array<string, string>
      */
