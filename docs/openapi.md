@@ -201,10 +201,10 @@ zasad kontroli dostępu.
 
 ## Zakres dokumentacji
 
-Dokumentacja obejmuje 38 operacji API: 18 z M01 i M02 (16 z #27 oraz
+Dokumentacja obejmuje 40 operacji API: 18 z M01 i M02 (16 z #27 oraz
 2 operacje profilu z #30), 7 operacji katalogu produktów z #45,
 12 operacji słowników, książki kucharskiej, skalowania i zdjęć z #47
-oraz odczyt wartości odżywczych przepisu z #48.
+oraz odczyt wartości odżywczych przepisu z #48 i dwie operacje dietetyczne z #49.
 
 | Metoda | Endpoint | Uwierzytelnianie |
 | --- | --- | --- |
@@ -243,6 +243,8 @@ oraz odczyt wartości odżywczych przepisu z #48.
 | DELETE | `/recipes/{recipe}` | Bearer JWT, właściciel zasobu |
 | GET | `/recipes/{recipe}/scaled` | Bearer JWT, właściciel lub publiczny |
 | GET | `/recipes/{recipe}/nutrition` | Bearer JWT, właściciel lub publiczny |
+| GET | `/recipes/{recipe}/dietary-classification` | Bearer JWT, właściciel lub publiczny |
+| GET | `/recipes/{recipe}/compatibility` | Bearer JWT, właściciel lub publiczny, profil z JWT |
 | GET | `/recipes/{recipe}/image` | Publiczny lub Bearer JWT (prywatny: właściciel) |
 | POST | `/recipes/{recipe}/image` | Bearer JWT, właściciel zasobu |
 | DELETE | `/recipes/{recipe}/image` | Bearer JWT, właściciel zasobu |

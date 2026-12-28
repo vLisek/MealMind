@@ -264,6 +264,48 @@ use OpenApi\Spec as OA;
     ]
 )]
 #[OA\Operation\Get(
+    path: '/recipes/{recipe}/dietary-classification',
+    operationId: 'getRecipeDietaryClassification',
+    summary: 'Klasyfikacja dietetyczna przepisu',
+    description: 'Zwraca ogólną klasyfikację przepisu dostępnego zgodnie z jego widocznością. Limit: 60 żądań na minutę (authenticated-api).',
+    tags: ['Recipes'],
+    security: [new OA\Security\Requirement(scheme: 'bearerAuth')],
+    parameters: [new OA\Parameter(ref: '#/components/parameters/RecipeId')],
+    responses: [
+        new OA\Response(
+            response: 200,
+            description: 'Klasyfikacja dietetyczna przepisu.',
+            headers: [new OA\Header(header: 'Cache-Control', ref: '#/components/headers/CacheControlNoStore')],
+            content: new OA\Schema(ref: '#/components/schemas/RecipeDietaryClassificationResponse')
+        ),
+        new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
+        new OA\Response(response: 404, ref: '#/components/responses/NotFound'),
+        new OA\Response(response: 429, ref: '#/components/responses/TooManyRequests'),
+        new OA\Response(response: 500, ref: '#/components/responses/InternalServerError'),
+    ]
+)]
+#[OA\Operation\Get(
+    path: '/recipes/{recipe}/compatibility',
+    operationId: 'getRecipeCompatibility',
+    summary: 'Zgodność przepisu z profilem',
+    description: 'Ocenia zgodność dla bieżącego użytkownika JWT. Wynik opiera się na dostępnych danych i nie stanowi gwarancji bezpieczeństwa zdrowotnego. Limit: 60 żądań na minutę (authenticated-api).',
+    tags: ['Recipes'],
+    security: [new OA\Security\Requirement(scheme: 'bearerAuth')],
+    parameters: [new OA\Parameter(ref: '#/components/parameters/RecipeId')],
+    responses: [
+        new OA\Response(
+            response: 200,
+            description: 'Zgodność przepisu z profilem.',
+            headers: [new OA\Header(header: 'Cache-Control', ref: '#/components/headers/CacheControlNoStore')],
+            content: new OA\Schema(ref: '#/components/schemas/RecipeCompatibilityResponse')
+        ),
+        new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
+        new OA\Response(response: 404, ref: '#/components/responses/NotFound'),
+        new OA\Response(response: 429, ref: '#/components/responses/TooManyRequests'),
+        new OA\Response(response: 500, ref: '#/components/responses/InternalServerError'),
+    ]
+)]
+#[OA\Operation\Get(
     path: '/recipes/{recipe}/image',
     operationId: 'getRecipeImage',
     summary: 'Pobranie zdjęcia przepisu',

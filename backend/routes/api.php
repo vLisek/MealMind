@@ -100,6 +100,10 @@ Route::middleware([
         ->where('recipe', '[1-9][0-9]{0,17}');
     Route::get('/recipes/{recipe}/nutrition', [RecipeController::class, 'nutrition'])
         ->where('recipe', '[1-9][0-9]{0,17}');
+    Route::get('/recipes/{recipe}/dietary-classification', [RecipeController::class, 'dietaryClassification'])
+        ->where('recipe', '[1-9][0-9]{0,17}');
+    Route::get('/recipes/{recipe}/compatibility', [RecipeController::class, 'compatibility'])
+        ->where('recipe', '[1-9][0-9]{0,17}');
     Route::post('/recipes/{recipe}/image', [RecipeImageController::class, 'store'])
         ->where('recipe', '[1-9][0-9]{0,17}');
     Route::delete('/recipes/{recipe}/image', [RecipeImageController::class, 'destroy'])

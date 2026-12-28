@@ -8,10 +8,12 @@ use App\Http\Requests\ScaleRecipeRequest;
 use App\Http\Requests\StoreRecipeRequest;
 use App\Http\Requests\UpdateRecipeRequest;
 use App\Http\Resources\RecipeDetailResource;
+use App\Http\Resources\RecipeDietaryResource;
 use App\Http\Resources\RecipeNutritionResource;
 use App\Http\Resources\RecipeResource;
 use App\Http\Resources\ScaledRecipeResource;
 use App\Models\Recipe;
+use App\Services\Dietary\RecipeDietaryQuery;
 use App\Services\Recipes\RecipeNutritionCalculator;
 use App\Services\Recipes\RecipeScaler;
 use App\Services\Recipes\RecipeSearch;
@@ -22,6 +24,25 @@ use Illuminate\Support\Facades\Gate;
 
 class RecipeController extends Controller
 {
+    public function dietaryClassification(Request $request, int $recipe, RecipeDietaryQuery $query): JsonResponse
+    {
+        return $this->dietaryResponse($request, $recipe, $query, false);
+    }
+
+    public function compatibility(Request $request, int $recipe, RecipeDietaryQuery $query): JsonResponse
+    {
+        return $this->dietaryResponse($request, $recipe, $query, true);
+    }
+
+    private function dietaryResponse(Request $request, int $recipe, RecipeDietaryQuery $query, bool $personal): JsonResponse
+    {
+        $result = $query->read($recipe, $request->user(), $personal);
+
+        return response()->json([
+            'data' => (new RecipeDietaryResource($recipe, $result))->resolve($request),
+        ])->header('Cache-Control', 'no-store');
+    }
+
     public function index(IndexRecipesRequest $request, RecipeSearch $search): JsonResponse
     {
         $page = $search->paginateForOwner($request->user(), $request->filters());

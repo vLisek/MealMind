@@ -845,16 +845,19 @@ a `absent` wymaga udokumentowanej nieobecności we wszystkich pozycjach.
 
 `RecipeCompatibilityEvaluator` przyjmuje aktualny profil, słownik, wynik
 `RecipeDietaryClassifier`, pozycje przepisu oraz wcześniej pobrane produkty i aliasy.
-Ocena jest wyznaczana przy każdym wywołaniu bez zapytań i zapisu wyniku.
+Serwis domenowy wyznacza ocenę przy każdym wywołaniu na podstawie przekazanych danych.
 Profil zachowuje dotychczasowe listy tekstowe i przyjmuje własne wpisy.
 
 - Alergie, nietolerancje i ograniczenia są mapowane w ramach odpowiedniego typu.
-  Dokładny kod ma pierwszeństwo, a znormalizowana nazwa ze słownika lub kod zapisany
-  ze spacjami zamiast podkreśleń musi dawać jednoznaczne dopasowanie.
+  Dokładny kod ma pierwszeństwo i kończy mapowanie wpisu. Przykładowo `alcohol`
+  oznacza wyłącznie `restriction:alcohol`, nawet gdy istnieje taki alias produktu.
+  Znormalizowana nazwa ze słownika lub kod zapisany ze spacjami zamiast podkreśleń
+  musi dawać jednoznaczne dopasowanie.
 - `food_restrictions` obsługuje również dokładną nazwę lub alias produktu i zapis
   `ingredient:<id>`. Wywołujący przekazuje wszystkie dokładne dopasowania z katalogu,
-  także nieaktywne i niewystępujące w przepisie. Wpis pasujący zarazem do właściwości
-  i produktu jest oceniany w obu znaczeniach. Przy `ingredient:<id>` pasująca pozycja
+  także nieaktywne i niewystępujące w przepisie. Własny wpis, np. `alkohol`, pasujący
+  po nazwie do właściwości i do produktu jest oceniany w obu znaczeniach.
+  Przy `ingredient:<id>` pasująca pozycja
   sama potwierdza obecność produktu. Pozycje opisowe i pusty przepis nie potwierdzają
   nieobecności. Ocena dotyczy referencji katalogowych w pozycjach przepisu.
 - `vegan`, `vegetarian` i `pescatarian` są wymaganiami twardymi. `omnivore` nie
@@ -869,6 +872,29 @@ powodami. Nierozpoznane, niejednoznaczne i nierozstrzygnięte wymagania dają
 `unknown`, chyba że inne wymaganie jest naruszone. Wynik zachowuje oceny źródłowe
 i identyfikatory pozycji. Jest oceną na podstawie dostępnych danych, bez gwarancji
 bezpieczeństwa zdrowotnego.
+
+### Odczyt przez REST
+
+Oba odczyty wymagają JWT i stosują `RecipePolicy::view`. Zalogowany użytkownik może
+odczytać własny przepis oraz przepis publiczny lub systemowy. Cudzy prywatny przepis
+zwraca `404`. Klasyfikacja ogólna jest taka sama dla wszystkich uprawnionych
+użytkowników. Zgodność korzysta wyłącznie z profilu wskazanego przez JWT. Obie
+odpowiedzi zwracają `Cache-Control: no-store`.
+
+- `GET /api/recipes/{recipe}/dietary-classification` zwraca `data.recipe_id` oraz
+  `data.properties`, ze statusem, powodami, flagami `incomplete` i `has_conflict`
+  oraz identyfikatorami pozycji rozstrzygających wynik.
+- `GET /api/recipes/{recipe}/compatibility` zwraca `data.recipe_id`, `data.status`,
+  `data.requirements` oraz `data.preferences`. Wymagania zawierają przyczynę,
+  powiązaną klasyfikację lub identyfikator produktu oraz identyfikatory pozycji.
+  Dla zwykłych preferencji żywieniowych ten odczyt zwraca `fulfilled: null`,
+  ponieważ nie dostarcza dodatkowych faktów o nich.
+
+Widoczność, skład, właściwości, profil oraz dopasowania katalogowe są czytane
+w jednej transakcji tylko do odczytu z izolacją PostgreSQL `REPEATABLE READ`.
+Zapytania o przypisania, produkty i aliasy są zbiorcze. Zasoby książki kucharskiej
+zachowują dotychczasowe reprezentacje. Publiczne przepisy są już dostępne przez
+te odczyty po uwierzytelnieniu. Lista publicznego katalogu należy do #50.
 
 ## 17. Wartości pochodne i przygotowanie pod planer posiłków
 
