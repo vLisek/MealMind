@@ -154,7 +154,13 @@ export interface RequestOptions<T> {
   body?: unknown;
   timeoutMs?: number;
   signal?: AbortSignal;
-  auth?: 'none' | 'bearer';
+  /**
+   * - `none`: never attaches an `Authorization` header.
+   * - `bearer`: always attaches Bearer JWT and performs single-flight refresh on 401.
+   * - `optional`: attaches Bearer JWT (with refresh) when a token is available;
+   *   sends an anonymous request without `Authorization` when unauthenticated.
+   */
+  auth?: 'none' | 'bearer' | 'optional';
   accessToken?: string;
   csrf?: boolean;
   credentials?: RequestCredentials;
@@ -167,6 +173,9 @@ export type AuthenticatedCallOptions = Pick<
   RequestOptions<unknown>,
   'timeoutMs' | 'signal' | 'accessToken' | 'retryOnAuthError'
 >;
+export type BlobCallOptions = AuthenticatedCallOptions & {
+  auth?: 'bearer' | 'optional';
+};
 
 async function executeRequest<T>(
   path: string,
@@ -518,7 +527,7 @@ async function executeBlobRequest(
 async function runWithBearerRetry<T>(
   executor: (token: string | null) => Promise<ApiResult<T>>,
   options: {
-    auth?: 'none' | 'bearer';
+    auth?: 'none' | 'bearer' | 'optional';
     accessToken?: string;
     retryOnAuthError?: boolean;
     signal?: AbortSignal;
@@ -527,11 +536,20 @@ async function runWithBearerRetry<T>(
   const { auth = 'none', accessToken, retryOnAuthError = true } = options;
 
   const adapter = activeAuthAdapter;
+  const resolvedAccessToken =
+    auth === 'bearer' || auth === 'optional'
+      ? (accessToken ?? adapter?.getAccessToken() ?? null)
+      : null;
+
+  const usesBearerSession =
+    auth === 'bearer' ||
+    (auth === 'optional' && resolvedAccessToken !== null && resolvedAccessToken.length > 0);
+
   const requestSessionEpoch =
-    auth === 'bearer' && adapter?.getSessionEpoch ? adapter.getSessionEpoch() : undefined;
+    usesBearerSession && adapter?.getSessionEpoch ? adapter.getSessionEpoch() : undefined;
 
   const hasSessionChanged = (): boolean => {
-    if (auth !== 'bearer' || requestSessionEpoch === undefined) {
+    if (!usesBearerSession || requestSessionEpoch === undefined) {
       return false;
     }
 
@@ -554,16 +572,13 @@ async function runWithBearerRetry<T>(
     }
   };
 
-  const resolvedAccessToken =
-    auth === 'bearer' ? (accessToken ?? adapter?.getAccessToken() ?? null) : null;
-
   const result = await executor(resolvedAccessToken);
 
   if (hasSessionChanged()) {
     return { ok: false, error: STALE_SESSION_ABORT_ERROR };
   }
 
-  if (result.ok || auth !== 'bearer' || result.error.kind !== 'api_error') {
+  if (result.ok || !usesBearerSession || result.error.kind !== 'api_error') {
     return result;
   }
 
@@ -651,15 +666,12 @@ async function apiFetch<T>(path: string, options: RequestOptions<T> = {}): Promi
 }
 
 /**
- * Fetches binary content (such as private or public recipe images) with Bearer
- * JWT authentication and single-flight token refresh support.
+ * Fetches binary content (such as private or public recipe images) with optional
+ * Bearer JWT authentication and single-flight token refresh support.
  */
-async function apiFetchBlob(
-  path: string,
-  options: AuthenticatedCallOptions = {},
-): Promise<ApiResult<Blob>> {
+async function apiFetchBlob(path: string, options: BlobCallOptions = {}): Promise<ApiResult<Blob>> {
   return runWithBearerRetry((token) => executeBlobRequest(path, options, token), {
-    auth: 'bearer',
+    auth: options.auth ?? 'optional',
     accessToken: options.accessToken,
     retryOnAuthError: options.retryOnAuthError ?? true,
     signal: options.signal,

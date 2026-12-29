@@ -282,7 +282,7 @@ export interface AdminIngredientListQuery {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Dictionaries & Cookbook Recipes (#47)                                      */
+/* Dictionaries, Cookbook & Public Recipe Catalog (#47, #48, #49, #50)        */
 /* -------------------------------------------------------------------------- */
 
 export type UnitDimension = 'mass' | 'volume' | 'count';
@@ -383,6 +383,8 @@ export interface RecipeSummary {
 }
 
 export interface RecipeDetail extends RecipeSummary {
+  /** Whether the currently authenticated user owns this recipe (`false` for guests). */
+  is_owner?: boolean;
   ingredients: RecipeIngredientItem[];
   steps: RecipeStepItem[];
 }
@@ -398,6 +400,8 @@ export interface RecipeListPayload {
 }
 
 export type RecipeSort = 'created_at' | 'updated_at' | 'title' | 'preparation_time_minutes';
+export type PublicRecipeSort = 'created_at' | 'title' | 'preparation_time_minutes';
+export type PublicRecipeDietFilter = 'vegan' | 'vegetarian' | 'pescatarian';
 
 export interface RecipeListQuery {
   q?: string;
@@ -406,6 +410,18 @@ export interface RecipeListQuery {
   visibility?: RecipeVisibility;
   max_preparation_time?: number;
   sort?: RecipeSort;
+  direction?: 'asc' | 'desc';
+  page?: number;
+  per_page?: number;
+}
+
+export interface PublicRecipeListQuery {
+  q?: string;
+  category_id?: number;
+  tag?: string;
+  max_preparation_time?: number;
+  diet?: PublicRecipeDietFilter;
+  sort?: PublicRecipeSort;
   direction?: 'asc' | 'desc';
   page?: number;
   per_page?: number;
@@ -488,4 +504,96 @@ export interface ScaledRecipePayload {
   factor: string | null;
   failure: 'missing_servings' | null;
   ingredients: ScaledRecipeIngredientItem[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Recipe Nutrition (#48)                                                     */
+/* -------------------------------------------------------------------------- */
+
+export type RecipeNutritionStatus = 'complete' | 'partial' | 'unavailable';
+
+export interface RecipeNutritionValue {
+  value: string | null;
+  status: RecipeNutritionStatus;
+}
+
+export interface RecipeNutritionBreakdown {
+  status: RecipeNutritionStatus;
+  energy_kcal: RecipeNutritionValue;
+  protein_g: RecipeNutritionValue;
+  carbohydrates_g: RecipeNutritionValue;
+  fat_g: RecipeNutritionValue;
+}
+
+export interface RecipeNutritionIssue {
+  code: string;
+  recipe_ingredient_id: number | null;
+  nutrients: string[];
+  scopes: string[];
+}
+
+export interface RecipeNutritionPayload {
+  recipe_id: number;
+  base_servings: number | null;
+  target_servings: number | null;
+  total: RecipeNutritionBreakdown;
+  per_serving: RecipeNutritionBreakdown;
+  for_target_servings: RecipeNutritionBreakdown;
+  status: RecipeNutritionStatus;
+  issues: RecipeNutritionIssue[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Recipe Dietary Classification & Profile Compatibility (#49)                */
+/* -------------------------------------------------------------------------- */
+
+export type DietaryPropertyType = 'diet' | 'allergen' | 'intolerance' | 'restriction';
+export type DietaryPropertyStatus = 'present' | 'absent' | 'may_contain' | 'unknown';
+
+export interface DietaryClassificationReason {
+  kind: string;
+  status: DietaryPropertyStatus;
+  property_code: string | null;
+  source: string | null;
+  recipe_ingredient_id: number | null;
+}
+
+export interface DietaryPropertyClassification {
+  type: DietaryPropertyType;
+  code: string;
+  status: DietaryPropertyStatus;
+  incomplete: boolean;
+  has_conflict: boolean;
+  decisive_recipe_ingredient_ids: number[];
+  reasons: DietaryClassificationReason[];
+}
+
+export interface RecipeDietaryClassificationPayload {
+  recipe_id: number;
+  properties: DietaryPropertyClassification[];
+}
+
+export type RecipeCompatibilityStatus = 'compatible' | 'unknown' | 'incompatible';
+
+export interface RecipeCompatibilityRequirement {
+  field: 'diet_type' | 'allergies' | 'intolerances' | 'food_restrictions';
+  value: string;
+  status: RecipeCompatibilityStatus;
+  reason: string;
+  classification: DietaryPropertyClassification | null;
+  product_id: number | null;
+  recipe_ingredient_ids: number[];
+}
+
+export interface RecipeCompatibilityPreference {
+  field: 'diet_type' | 'food_preferences';
+  value: string;
+  fulfilled: boolean | null;
+}
+
+export interface RecipeCompatibilityPayload {
+  recipe_id: number;
+  status: RecipeCompatibilityStatus;
+  requirements: RecipeCompatibilityRequirement[];
+  preferences: RecipeCompatibilityPreference[];
 }

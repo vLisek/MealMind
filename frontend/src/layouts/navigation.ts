@@ -21,6 +21,11 @@ export const GUEST_NAV_ITEMS: readonly NavigationItem[] = [
     end: true,
   },
   {
+    label: 'Katalog',
+    to: '/catalog',
+    end: false,
+  },
+  {
     label: 'Logowanie',
     to: '/login',
     end: true,
@@ -37,6 +42,11 @@ export const PROTECTED_NAV_ITEMS: readonly NavigationItem[] = [
     label: 'Start',
     to: '/',
     end: true,
+  },
+  {
+    label: 'Katalog',
+    to: '/catalog',
+    end: false,
   },
   {
     label: 'Moje przepisy',

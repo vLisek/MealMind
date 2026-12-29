@@ -31,7 +31,7 @@
 .app-header__start {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-width: 0;
   flex: 0 1 auto;
 }
@@ -332,11 +332,11 @@
 @media (min-width: 48rem) {
   .app-header__inner {
     padding: var(--space-3) var(--space-4);
-    gap: var(--space-3);
+    gap: var(--space-2);
   }
 
   .app-header__start {
-    gap: var(--space-3);
+    gap: var(--space-2);
   }
 
   .app-nav-desktop {
@@ -344,8 +344,8 @@
   }
 
   .app-nav-desktop .app-nav__link {
-    padding: var(--space-2) 0.45rem;
-    font-size: 0.8125rem;
+    padding: var(--space-2) 0.35rem;
+    font-size: 0.78125rem;
   }
 
   .app-menu-toggle,
@@ -372,7 +372,7 @@
   display: none;
   align-items: center;
   gap: var(--space-2);
-  max-width: 11rem;
+  max-width: 10rem;
   font-size: var(--text-sm);
 }
 
@@ -431,12 +431,13 @@
 
 @media (min-width: 64rem) {
   .app-header__inner {
+    max-width: 75rem;
     padding: var(--space-3) var(--space-6);
     gap: var(--space-3);
   }
 
   .app-header__start {
-    gap: var(--space-4);
+    gap: var(--space-3);
   }
 
   .app-brand {
@@ -444,7 +445,7 @@
   }
 
   .app-nav-desktop .app-nav__link {
-    padding: var(--space-2);
+    padding: var(--space-2) 0.5rem;
     font-size: var(--text-sm);
   }
 
@@ -454,9 +455,13 @@
   }
 }
 
-@media (min-width: 75rem) {
+@media (min-width: 80rem) {
   .app-header__inner {
-    max-width: 75rem;
+    max-width: 80rem;
+    gap: var(--space-4);
+  }
+
+  .app-header__start {
     gap: var(--space-4);
   }
 

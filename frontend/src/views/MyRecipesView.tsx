@@ -12,15 +12,12 @@ import {
   LoadingState,
 } from '../components/ui';
 import {
-  formatPreparationTime,
-  formatServings,
-  formatVisibilityLabel,
   getSelectedSortKey,
   parseRecipeListParams,
   RECIPE_SORT_OPTIONS,
   serializeRecipeListParams,
 } from '../recipes/format';
-import { RecipeImage } from '../recipes/RecipeImage';
+import { RecipeCard } from '../recipes/RecipeCard';
 import { listMyRecipes, listRecipeCategories } from '../services/recipesApi';
 import type {
   RecipeCategoryItem,
@@ -377,78 +374,14 @@ export function MyRecipesView() {
 
           <ul className="recipes-grid">
             {payload.items.map((recipe) => (
-              <li key={recipe.id} className="recipe-card">
-                <Link to={`/recipes/${recipe.id}`} className="recipe-card__media-link">
-                  <RecipeImage
-                    recipeId={recipe.id}
-                    title={recipe.title}
-                    image={recipe.image}
-                    variant="card"
-                  />
-                </Link>
-
-                <div className="recipe-card__body">
-                  <div className="recipe-card__badges">
-                    <span
-                      className={`catalog-badge ${
-                        recipe.visibility === 'public'
-                          ? 'catalog-badge--active'
-                          : 'recipes-badge--private'
-                      }`}
-                    >
-                      {formatVisibilityLabel(recipe.visibility)}
-                    </span>
-                    {recipe.category && (
-                      <span className="catalog-badge">{recipe.category.name}</span>
-                    )}
-                  </div>
-
-                  <h2 className="recipe-card__title">
-                    <Link to={`/recipes/${recipe.id}`} className="recipe-card__title-link">
-                      {recipe.title}
-                    </Link>
-                  </h2>
-
-                  {recipe.description && (
-                    <p className="recipe-card__description">{recipe.description}</p>
-                  )}
-
-                  <dl className="recipe-card__meta">
-                    <div>
-                      <dt>Czas</dt>
-                      <dd>{formatPreparationTime(recipe.preparation_time_minutes)}</dd>
-                    </div>
-                    <div>
-                      <dt>Porcje</dt>
-                      <dd>{formatServings(recipe.servings)}</dd>
-                    </div>
-                    <div>
-                      <dt>Składniki</dt>
-                      <dd>{recipe.ingredients_count}</dd>
-                    </div>
-                    <div>
-                      <dt>Kroki</dt>
-                      <dd>{recipe.steps_count}</dd>
-                    </div>
-                  </dl>
-
-                  {recipe.tags.length > 0 && (
-                    <ul className="recipe-tag-list" aria-label="Tagi przepisu">
-                      {recipe.tags.map((tag) => (
-                        <li key={tag.id}>
-                          <button
-                            type="button"
-                            className="recipe-tag-chip"
-                            onClick={() => updateQuery({ tag: tag.slug })}
-                          >
-                            #{tag.name}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-
-                  <div className="recipe-card__actions">
+              <RecipeCard
+                key={recipe.id}
+                recipe={recipe}
+                detailTo={`/recipes/${recipe.id}`}
+                showVisibilityBadge
+                onTagClick={(slug) => updateQuery({ tag: slug })}
+                actions={
+                  <>
                     <Link
                       to={`/recipes/${recipe.id}`}
                       className="ui-button ui-button--secondary ui-button--sm"
@@ -461,9 +394,9 @@ export function MyRecipesView() {
                     >
                       Edytuj
                     </Link>
-                  </div>
-                </div>
-              </li>
+                  </>
+                }
+              />
             ))}
           </ul>
 
