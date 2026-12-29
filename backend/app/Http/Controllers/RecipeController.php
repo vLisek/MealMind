@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\IndexPublicRecipesRequest;
 use App\Http\Requests\IndexRecipesRequest;
 use App\Http\Requests\RecipeNutritionRequest;
 use App\Http\Requests\ScaleRecipeRequest;
@@ -43,6 +44,23 @@ class RecipeController extends Controller
         ])->header('Cache-Control', 'no-store');
     }
 
+    public function publicIndex(IndexPublicRecipesRequest $request, RecipeSearch $search): JsonResponse
+    {
+        $page = $search->paginateForPublic($request->filters());
+
+        return response()->json([
+            'data' => [
+                'items' => RecipeResource::collection($page->items())->resolve($request),
+                'pagination' => [
+                    'page' => $page->currentPage(),
+                    'per_page' => $page->perPage(),
+                    'total' => $page->total(),
+                    'last_page' => $page->lastPage(),
+                ],
+            ],
+        ])->header('Cache-Control', 'no-store');
+    }
+
     public function index(IndexRecipesRequest $request, RecipeSearch $search): JsonResponse
     {
         $page = $search->paginateForOwner($request->user(), $request->filters());
@@ -62,7 +80,7 @@ class RecipeController extends Controller
 
     public function show(Request $request, Recipe $recipe): JsonResponse
     {
-        Gate::authorize('view', $recipe);
+        Gate::forUser($request->user())->authorize('view', $recipe);
 
         return $this->detailResponse($request, $recipe);
     }

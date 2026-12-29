@@ -228,8 +228,13 @@ use OpenApi\Spec as OA;
         new OA\Schema(ref: '#/components/schemas/RecipeSummary'),
         new OA\Schema(
             type: 'object',
-            required: ['ingredients', 'steps'],
+            required: ['is_owner', 'ingredients', 'steps'],
             properties: [
+                'is_owner' => new OA\Schema(
+                    type: 'boolean',
+                    description: 'Informuje, czy przepis należy do aktualnie uwierzytelnionego użytkownika (dla gościa zawsze false).',
+                    example: false
+                ),
                 'ingredients' => new OA\Schema(type: 'array', items: new OA\Schema(ref: '#/components/schemas/RecipeIngredientItem')),
                 'steps' => new OA\Schema(type: 'array', items: new OA\Schema(ref: '#/components/schemas/RecipeStepItem')),
             ]

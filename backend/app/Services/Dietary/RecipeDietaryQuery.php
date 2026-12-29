@@ -12,6 +12,7 @@ use App\Services\Ingredients\IngredientNameNormalizer;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use InvalidArgumentException;
 
 final class RecipeDietaryQuery
 {
@@ -22,8 +23,12 @@ final class RecipeDietaryQuery
     ) {}
 
     /** @return array<string, DietaryPropertyClassification>|RecipeCompatibility */
-    public function read(int $recipeId, User $viewer, bool $personal = false): array|RecipeCompatibility
+    public function read(int $recipeId, ?User $viewer, bool $personal = false): array|RecipeCompatibility
     {
+        if ($personal && $viewer === null) {
+            throw new InvalidArgumentException('Personalized dietary compatibility requires an authenticated user.');
+        }
+
         return DB::transaction(function () use ($recipeId, $viewer, $personal): array|RecipeCompatibility {
             // As in #48, authorize and evaluate the same version. A repeatable snapshot
             // also covers the profile and the catalog lookups derived from its text.

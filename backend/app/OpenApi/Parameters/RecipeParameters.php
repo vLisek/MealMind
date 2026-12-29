@@ -58,12 +58,29 @@ use OpenApi\Spec as OA;
     example: 30
 )]
 #[OA\Parameter(
+    component: 'PublicRecipeDietFilter',
+    name: 'diet',
+    in: 'query',
+    required: false,
+    description: 'Filtrowanie publicznego katalogu według potwierdzonej zgodności z dietą (status present według reguł klasyfikatora #49; nieznana lub niekompletna zgodność wyklucza przepis).',
+    schema: new OA\Schema(type: 'string', enum: ['vegan', 'vegetarian', 'pescatarian']),
+    example: 'vegan'
+)]
+#[OA\Parameter(
     component: 'RecipeSort',
     name: 'sort',
     in: 'query',
     required: false,
-    description: 'Pole sortowania listy przepisów.',
+    description: 'Pole sortowania listy własnych przepisów.',
     schema: new OA\Schema(type: 'string', enum: ['created_at', 'updated_at', 'title', 'preparation_time_minutes'], default: 'created_at')
+)]
+#[OA\Parameter(
+    component: 'PublicRecipeSort',
+    name: 'sort',
+    in: 'query',
+    required: false,
+    description: 'Pole sortowania publicznego katalogu przepisów (z deterministycznym porządkiem dodatkowym według id).',
+    schema: new OA\Schema(type: 'string', enum: ['created_at', 'title', 'preparation_time_minutes'], default: 'created_at')
 )]
 #[OA\Parameter(
     component: 'RecipeDirection',

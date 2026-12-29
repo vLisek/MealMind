@@ -25,17 +25,34 @@ class RecipeAuthorizationAndScalingTest extends TestCase
 
     public function test_unauthenticated_requests_are_rejected_with_401(): void
     {
-        $recipe = Recipe::factory()->public()->create();
+        $publicRecipe = Recipe::factory()->public()->create(['servings' => 2]);
+        $privateRecipe = Recipe::factory()->private()->create(['servings' => 2]);
 
+        // Protected dictionaries, cookbook CRUD and personalized endpoints always require JWT
         $this->getJson('/api/units')->assertUnauthorized();
-        $this->getJson('/api/recipe-categories')->assertUnauthorized();
         $this->getJson('/api/recipe-tags')->assertUnauthorized();
         $this->getJson('/api/recipes')->assertUnauthorized();
         $this->postJson('/api/recipes', [])->assertUnauthorized();
-        $this->getJson("/api/recipes/{$recipe->id}")->assertUnauthorized();
-        $this->patchJson("/api/recipes/{$recipe->id}", ['title' => 'Nowy'])->assertUnauthorized();
-        $this->deleteJson("/api/recipes/{$recipe->id}")->assertUnauthorized();
-        $this->getJson("/api/recipes/{$recipe->id}/scaled?servings=2")->assertUnauthorized();
+        $this->patchJson("/api/recipes/{$publicRecipe->id}", ['title' => 'Nowy'])->assertUnauthorized();
+        $this->deleteJson("/api/recipes/{$publicRecipe->id}")->assertUnauthorized();
+        $this->getJson("/api/recipes/{$publicRecipe->id}/compatibility")->assertUnauthorized();
+
+        // Shared public read endpoints allow guests for public resources and hide private ones with 404
+        $this->getJson('/api/recipe-categories')->assertOk();
+        $this->getJson('/api/recipes/public')->assertOk();
+        $this->getJson('/api/recipes/public/tags')->assertOk();
+        $this->getJson("/api/recipes/{$publicRecipe->id}")->assertOk();
+        $this->getJson("/api/recipes/{$publicRecipe->id}/scaled?servings=2")->assertOk();
+        $this->getJson("/api/recipes/{$privateRecipe->id}")->assertNotFound();
+        $this->getJson("/api/recipes/{$privateRecipe->id}/scaled?servings=2")->assertNotFound();
+
+        // Invalid Bearer token must return 401 instead of falling back to guest mode
+        $invalidHeaders = ['Authorization' => 'Bearer invalid.token.value'];
+        $this->withHeaders($invalidHeaders)->getJson('/api/recipe-categories')->assertUnauthorized();
+        $this->withHeaders($invalidHeaders)->getJson('/api/recipes/public')->assertUnauthorized();
+        $this->withHeaders($invalidHeaders)->getJson('/api/recipes/public/tags')->assertUnauthorized();
+        $this->withHeaders($invalidHeaders)->getJson("/api/recipes/{$publicRecipe->id}")->assertUnauthorized();
+        $this->withHeaders($invalidHeaders)->getJson("/api/recipes/{$publicRecipe->id}/scaled?servings=2")->assertUnauthorized();
     }
 
     public function test_private_recipes_are_isolated_from_other_users_and_admins_with_404(): void
@@ -73,15 +90,24 @@ class RecipeAuthorizationAndScalingTest extends TestCase
         foreach ([$otherUser, $admin] as $actor) {
             $headers = $this->bearerHeaders($actor);
 
-            $this->withHeaders($headers)->getJson("/api/recipes/{$publicRecipe->id}")->assertOk();
+            $this->withHeaders($headers)->getJson("/api/recipes/{$publicRecipe->id}")
+                ->assertOk()
+                ->assertJsonPath('data.is_owner', false);
             $this->withHeaders($headers)->getJson("/api/recipes/{$publicRecipe->id}/scaled?servings=6")->assertOk();
             $this->withHeaders($headers)->patchJson("/api/recipes/{$publicRecipe->id}", ['title' => 'Zmieniony'])->assertForbidden();
             $this->withHeaders($headers)->deleteJson("/api/recipes/{$publicRecipe->id}")->assertForbidden();
 
-            $this->withHeaders($headers)->getJson("/api/recipes/{$systemRecipe->id}")->assertOk();
+            $this->withHeaders($headers)->getJson("/api/recipes/{$systemRecipe->id}")
+                ->assertOk()
+                ->assertJsonPath('data.is_owner', false);
             $this->withHeaders($headers)->patchJson("/api/recipes/{$systemRecipe->id}", ['title' => 'Zmieniony'])->assertForbidden();
             $this->withHeaders($headers)->deleteJson("/api/recipes/{$systemRecipe->id}")->assertForbidden();
         }
+
+        $this->withHeaders($this->bearerHeaders($owner))
+            ->getJson("/api/recipes/{$publicRecipe->id}")
+            ->assertOk()
+            ->assertJsonPath('data.is_owner', true);
     }
 
     public function test_scaling_endpoint_uses_recipe_scaler_without_modifying_stored_data(): void

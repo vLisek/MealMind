@@ -48,6 +48,15 @@ class AppServiceProvider extends ServiceProvider
             return new Limit($key, $attempts, $decay);
         });
 
+        RateLimiter::for('public-catalog', function (Request $request): Limit {
+            $attempts = (int) config('security.rate_limits.authenticated.attempts', 60);
+            $decay = (int) config('security.rate_limits.authenticated.decay_seconds', 60);
+            $user = $request->user();
+            $key = $user !== null ? 'user:'.$user->id : 'ip:'.$request->ip();
+
+            return new Limit($key, $attempts, $decay);
+        });
+
         // Authorization (#24). Policies are registered explicitly. There is
         // intentionally NO Gate::before(): administrators get no blanket
         // bypass, every administrative ability is a named Gate below.

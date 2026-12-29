@@ -14,7 +14,7 @@ abstract class RecipeServingsRequest extends FormRequest
 
     public function authorize(): bool
     {
-        Gate::authorize('view', $this->route('recipe'));
+        Gate::forUser($this->user())->authorize('view', $this->route('recipe'));
 
         return true;
     }
