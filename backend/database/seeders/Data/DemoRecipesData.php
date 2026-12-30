@@ -7,9 +7,10 @@ namespace Database\Seeders\Data;
  * - 20 public recipes (2 full catalog pages of 12/8 items) across all 8 categories
  * - 4 private recipes (2 per demo account) to verify cookbook isolation
  * - 16 recipes with local 800x600 WebP AI-generated culinary photos + 8 without images
- * - Covers vegan (8 public), vegetarian (14 public), pescatarian (17 public),
- *   meat dishes (poultry, beef, pork), major allergens/intolerances, `may_contain`,
- *   complete nutrition (20), partial nutrition (3), and unavailable nutrition (1).
+ * - Covers vegan (8 public), vegetarian (11 public), pescatarian (13 public),
+ *   meat dishes (poultry, beef, pork), generic commercial/rennet dishes with
+ *   honest `unknown` diet (4 public), confirmed allergens/intolerances,
+ *   complete nutrition (21), partial nutrition (2), and unavailable nutrition (1).
  */
 final class DemoRecipesData
 {
@@ -120,14 +121,14 @@ final class DemoRecipesData
                 ],
             ],
 
-            // 4. Vegetarian, complete, eggs + milk + lactose, no image
+            // 4. Vegetarian, complete, eggs + milk, no image
             [
                 'demo_key' => 'jajecznica-maslo-szczypiorek',
                 'owner' => 'marek',
                 'visibility' => 'public',
                 'category_slug' => 'sniadania',
                 'title' => 'Jajecznica na maśle ze szczypiorkiem',
-                'description' => 'Klasyczna, delikatna jajecznica smażona powoli na maśle ze świeżym szczypiorkiem i kromką pieczywa pełnoziarnistego.',
+                'description' => 'Klasyczna, delikatna jajecznica smażona powoli na maśle ze świeżym szczypiorkiem i szczyptą soli.',
                 'preparation_time_minutes' => 8,
                 'servings' => 1,
                 'tags' => ['Szybkie', 'Klasyczne', 'Na słono'],
@@ -136,13 +137,12 @@ final class DemoRecipesData
                     ['ingredient' => 'egg', 'unit' => 'piece', 'quantity' => '3'],
                     ['ingredient' => 'butter', 'unit' => 'g', 'quantity' => '10'],
                     ['ingredient' => 'chives', 'unit' => 'tbsp', 'quantity' => '1', 'notes' => 'posiekany'],
-                    ['ingredient' => 'bread_whole', 'unit' => 'slice', 'quantity' => '1', 'notes' => 'do podania'],
                     ['ingredient' => 'salt', 'unit' => 'tsp', 'quantity' => '0.25'],
                 ],
                 'steps' => [
                     'Rozpuść masło na małym ogniu na patelni nieprzywierającej.',
                     'Wbij jajka, posól i delikatnie mieszaj drewnianą łopatką do uzyskania kremowej konsystencji.',
-                    'Zdejmij z ognia, wymieszaj ze szczypiorkiem i podawaj z pieczywem.',
+                    'Zdejmij z ognia, wymieszaj ze świeżym szczypiorkiem i od razu podawaj.',
                 ],
             ],
 
@@ -409,21 +409,22 @@ final class DemoRecipesData
                 ],
             ],
 
-            // 14. Vegan, PARTIAL nutrition (homemade_veg_broth missing carbs/fat -> missing_nutrient), celery allergen, with image
+            // 14. Vegan, complete, celery allergen (USDA 169988), with image
             [
                 'demo_key' => 'krem-pomidorowy-bulion',
                 'owner' => 'anna',
                 'visibility' => 'public',
                 'category_slug' => 'zupy',
-                'title' => 'Zupa krem z pomidorów na domowym bulionie',
-                'description' => 'Aksamitny krem pomidorowy na aromatycznym domowym bulionie warzywnym z marchewką, cebulą i czosnkiem.',
+                'title' => 'Zupa krem z pomidorów z selerem naciowym',
+                'description' => 'Aksamitny krem pomidorowy gotowany na aromatycznym wywarze z selera naciowego, marchewki, cebuli i czosnku.',
                 'preparation_time_minutes' => 35,
                 'servings' => 4,
                 'tags' => ['Jednogarnkowe', 'Roślinne', 'Rozgrzewające'],
                 'image' => 'krem-pomidorowy-bulion.webp',
                 'ingredients' => [
                     ['ingredient' => 'tomato_canned', 'unit' => 'g', 'quantity' => '800'],
-                    ['ingredient' => 'homemade_veg_broth', 'unit' => 'ml', 'quantity' => '500'],
+                    ['ingredient' => 'celery', 'unit' => 'g', 'quantity' => '100', 'notes' => 'pokrojony w plasterki'],
+                    ['ingredient' => 'water', 'unit' => 'ml', 'quantity' => '500'],
                     ['ingredient' => 'carrot', 'unit' => 'piece', 'quantity' => '1', 'notes' => 'pokrojona w plasterki'],
                     ['ingredient' => 'onion', 'unit' => 'piece', 'quantity' => '1', 'notes' => 'posiekana'],
                     ['ingredient' => 'garlic', 'unit' => 'clove', 'quantity' => '2'],
@@ -431,8 +432,8 @@ final class DemoRecipesData
                     ['ingredient' => 'salt', 'unit' => 'tsp', 'quantity' => '0.5'],
                 ],
                 'steps' => [
-                    'Rozgrzej oliwę w garnku, zeszklij cebulę z marchewką i czosnkiem przez 6 minut.',
-                    'Wlej pomidory z puszki oraz domowy bulion warzywny, dopraw solą i gotuj pod przykryciem przez 20 minut.',
+                    'Rozgrzej oliwę w garnku, zeszklij cebulę z marchewką, selerem naciowym i czosnkiem przez 6 minut.',
+                    'Wlej pomidory z puszki oraz wodę, dopraw solą i gotuj pod przykryciem przez 20 minut.',
                     'Zblenduj zupę na gładki krem i podawaj gorącą.',
                 ],
             ],

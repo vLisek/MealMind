@@ -8,7 +8,9 @@ use App\Enums\RecipeSource;
 use App\Enums\RecipeVisibility;
 use App\Enums\UnitDimension;
 use App\Enums\UserRole;
+use App\Models\DietaryProperty;
 use App\Models\Ingredient;
+use App\Models\IngredientDietaryProperty;
 use App\Models\IngredientNutrition;
 use App\Models\IngredientSource;
 use App\Models\Recipe;
@@ -16,6 +18,7 @@ use App\Models\RecipeCategory;
 use App\Models\RecipeImage;
 use App\Models\User;
 use App\Services\Dietary\RecipeDietaryQuery;
+use App\Services\Ingredients\IngredientDietaryPropertyWriter;
 use App\Services\Ingredients\Usda\UsdaCatalogWriter;
 use App\Services\Recipes\RecipeImageService;
 use App\Services\Recipes\RecipeNutritionCalculator;
@@ -23,10 +26,13 @@ use Database\Seeders\Data\DemoIngredientsData;
 use Database\Seeders\Data\DemoRecipesData;
 use Database\Seeders\DatabaseSeeder;
 use Database\Seeders\DemoRecipeSeeder;
+use Database\Seeders\DietaryPropertySeeder;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Mockery;
 use RuntimeException;
+use Symfony\Component\Process\Process;
 use Tests\Concerns\InteractsWithRecipeApi;
 use Tests\TestCase;
 
@@ -52,7 +58,7 @@ class DemoRecipeSeederTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_demo_seeder_populates_complete_dataset_with_valid_provenance_categories_units_and_images(): void
+    public function test_demo_seeder_populates_complete_dataset_with_conservative_dietary_evidence_and_verified_sources(): void
     {
         $this->seed(DemoRecipeSeeder::class);
 
@@ -114,36 +120,53 @@ class DemoRecipeSeederTest extends TestCase
         $this->assertSame(16, $imagesCount);
         $this->assertSame(8, $recipes->count() - $imagesCount);
         $this->assertCount(60, Ingredient::query()->get());
-        $this->assertSame(58, IngredientSource::query()->where('source', UsdaCatalogWriter::SOURCE)->count());
+        $this->assertSame(59, IngredientSource::query()->where('source', UsdaCatalogWriter::SOURCE)->count());
+
+        // No undocumented allergen/intolerance `absent` or speculative `may_contain` assessments in shared catalog.
+        $this->assertSame(
+            0,
+            IngredientDietaryProperty::query()
+                ->whereHas('dietaryProperty', static fn ($q) => $q->whereIn('type', ['allergen', 'intolerance']))
+                ->whereIn('status', [DietaryPropertyStatus::Absent->value, DietaryPropertyStatus::MayContain->value])
+                ->count()
+        );
+
+        // Greek yogurt (170894) has no volumetric portion in USDA food_portion.csv -> density remains null.
+        $yogurtSource = IngredientSource::query()
+            ->where('source', UsdaCatalogWriter::SOURCE)
+            ->where('external_id', '170894')
+            ->firstOrFail();
+        $yogurt = Ingredient::query()->findOrFail($yogurtSource->ingredient_id);
+        $this->assertNull($yogurt->density_g_per_ml);
+
+        // All dietary assessments point to the documented review section in docs/demo-dataset.md.
+        $this->assertTrue(
+            IngredientDietaryProperty::query()
+                ->where('source', '<>', DemoIngredientsData::DIETARY_REVIEW_SOURCE)
+                ->doesntExist()
+        );
     }
 
-    public function test_demo_seeder_is_idempotent_and_preserves_user_edits_and_existing_accounts(): void
+    public function test_demo_seeder_is_idempotent_and_preserves_user_edits_and_later_deactivations(): void
     {
-        $existingAnna = User::factory()->create([
-            'email' => DemoRecipeSeeder::ANNA_EMAIL,
-            'name' => 'Anna Własne Konto',
-            'role' => UserRole::User,
-        ]);
-        $originalPasswordHash = $existingAnna->password;
-
         $this->seed(DemoRecipeSeeder::class);
 
-        $existingAnna->refresh();
-        $this->assertSame('Anna Własne Konto', $existingAnna->name);
-        $this->assertSame(UserRole::User, $existingAnna->role);
-        $this->assertSame($originalPasswordHash, $existingAnna->password);
-
-        $editedRecipe = Recipe::query()
-            ->where('source_metadata->dataset', DemoRecipesData::DATASET_ID)
-            ->where('source_metadata->demo_key', 'owsianka-banan-orzechy')
-            ->firstOrFail();
-
+        $editedRecipe = $this->demoRecipe('owsianka-banan-orzechy');
         $editedRecipe->fill([
             'title' => 'Moja zmieniona owsianka',
             'visibility' => RecipeVisibility::Private,
         ])->save();
 
         app(RecipeImageService::class)->delete($editedRecipe);
+
+        // Deactivating a USDA ingredient after recipes already exist does not break idempotency
+        // and never reactivates the ingredient on subsequent runs.
+        $bananaSource = IngredientSource::query()
+            ->where('source', UsdaCatalogWriter::SOURCE)
+            ->where('external_id', '173944')
+            ->firstOrFail();
+        $banana = Ingredient::query()->findOrFail($bananaSource->ingredient_id);
+        $banana->forceFill(['is_active' => false])->save();
 
         $snapshotCounts = [
             'users' => User::query()->count(),
@@ -167,15 +190,20 @@ class DemoRecipeSeederTest extends TestCase
         $this->assertSame('Moja zmieniona owsianka', $editedRecipe->title);
         $this->assertSame(RecipeVisibility::Private, $editedRecipe->visibility);
         $this->assertNull($editedRecipe->image);
+
+        $banana->refresh();
+        $this->assertFalse($banana->is_active);
     }
 
-    public function test_demo_seeder_refuses_to_run_outside_local_and_testing_and_requires_password(): void
+    public function test_demo_seeder_refuses_to_run_outside_local_and_testing_via_direct_or_cli_env_override_and_requires_password(): void
     {
         $originalEnv = $this->app['env'];
+        $originalConfigEnv = config('app.env');
 
         try {
             foreach (['staging', 'production'] as $environment) {
                 $this->app['env'] = $environment;
+                config()->set('app.env', $environment);
 
                 try {
                     $this->app->make(DemoRecipeSeeder::class)->run();
@@ -186,6 +214,7 @@ class DemoRecipeSeederTest extends TestCase
             }
 
             $this->app['env'] = 'testing';
+            config()->set('app.env', 'testing');
             config()->set('recipes.demo.seed_password', null);
 
             try {
@@ -196,23 +225,154 @@ class DemoRecipeSeederTest extends TestCase
             }
         } finally {
             $this->app['env'] = $originalEnv;
+            config()->set('app.env', $originalConfigEnv);
             config()->set('recipes.demo.seed_password', self::TEST_PASSWORD);
         }
 
+        // CLI path: `APP_ENV=production` combined with Artisan `--env=local` must be refused.
+        $cliOverride = new Process(
+            [PHP_BINARY, base_path('artisan'), 'db:seed', '--class=DemoRecipeSeeder', '--env=local', '--force'],
+            base_path(),
+            $this->subprocessEnv('production'),
+        );
+        $cliOverride->run();
+
+        $this->assertNotSame(0, $cliOverride->getExitCode());
+        $this->assertStringContainsString('--env', $cliOverride->getOutput().$cliOverride->getErrorOutput());
         $this->assertDatabaseCount('recipes', 0);
         $this->assertDatabaseCount('users', 0);
     }
 
-    public function test_default_database_seeder_never_invokes_demo_recipe_seeder(): void
+    public function test_demo_seeder_refuses_to_attach_recipes_to_colliding_existing_accounts(): void
     {
-        $this->seed(DatabaseSeeder::class);
+        $collidingAdmin = User::factory()->admin()->create([
+            'email' => DemoRecipeSeeder::ANNA_EMAIL,
+            'name' => 'Istniejący Admin',
+        ]);
 
-        $this->assertDatabaseMissing('users', ['email' => DemoRecipeSeeder::ANNA_EMAIL]);
-        $this->assertDatabaseMissing('users', ['email' => DemoRecipeSeeder::MAREK_EMAIL]);
+        try {
+            $this->seed(DemoRecipeSeeder::class);
+            $this->fail('DemoRecipeSeeder attached recipes to colliding admin account.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('Refusing to attach demo recipes', $e->getMessage());
+        }
+
         $this->assertDatabaseCount('recipes', 0);
+        $this->assertSame(0, count(Storage::disk('recipe_images')->allFiles('recipes')));
+        $collidingAdmin->delete();
+
+        $collidingOtherUser = User::factory()->create([
+            'email' => DemoRecipeSeeder::ANNA_EMAIL,
+            'name' => 'Inny Użytkownik',
+            'role' => UserRole::User,
+            'password' => 'DifferentUserPassword123!',
+        ]);
+        $originalPasswordHash = $collidingOtherUser->password;
+
+        try {
+            $this->seed(DemoRecipeSeeder::class);
+            $this->fail('DemoRecipeSeeder attached recipes to colliding pre-existing standard user.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('Refusing to attach demo recipes', $e->getMessage());
+        }
+
+        $collidingOtherUser->refresh();
+        $this->assertSame('Inny Użytkownik', $collidingOtherUser->name);
+        $this->assertSame($originalPasswordHash, $collidingOtherUser->password);
+        $this->assertDatabaseCount('recipes', 0);
+        $this->assertSame(0, Recipe::query()->where('user_id', $collidingOtherUser->id)->count());
     }
 
-    public function test_demo_seeder_reuses_existing_usda_products_without_overwriting_nutrition_or_reactivating_inactive_ones(): void
+    public function test_demo_seeder_preserves_conflicting_documented_dietary_assessment_without_blocking_reruns(): void
+    {
+        $this->seed(DietaryPropertySeeder::class);
+
+        $oats = Ingredient::query()->create([
+            'name' => 'Cereals, oats, regular and quick, not fortified, dry',
+            'normalized_name' => 'cereals, oats, regular and quick, not fortified, dry',
+            'is_active' => true,
+        ]);
+
+        $source = new IngredientSource([
+            'source_name' => 'Cereals, oats, regular and quick, not fortified, dry',
+            'source_version' => DemoIngredientsData::USDA_SOURCE_VERSION,
+            'imported_at' => now(),
+        ]);
+        $source->ingredient_id = $oats->id;
+        $source->source = UsdaCatalogWriter::SOURCE;
+        $source->external_id = '173904';
+        $source->save();
+
+        $vegan = DietaryProperty::query()
+            ->where('type', 'diet')
+            ->where('code', 'vegan')
+            ->sole();
+
+        app(IngredientDietaryPropertyWriter::class)->write(
+            ingredientId: $oats->id,
+            propertyId: $vegan->id,
+            status: DietaryPropertyStatus::Absent,
+            source: 'label:custom-oats-review',
+            notes: 'Pre-existing documented assessment.',
+        );
+
+        $this->seed(DemoRecipeSeeder::class);
+        $this->seed(DemoRecipeSeeder::class);
+
+        $this->assertSame(24, Recipe::query()->count());
+
+        $preserved = IngredientDietaryProperty::query()
+            ->where('ingredient_id', $oats->id)
+            ->where('dietary_property_id', $vegan->id)
+            ->sole();
+
+        $this->assertSame(DietaryPropertyStatus::Absent, $preserved->status);
+        $this->assertSame('label:custom-oats-review', $preserved->source);
+    }
+
+    public function test_demo_seeder_does_not_mutate_or_reuse_unrelated_manual_ingredient_with_same_name(): void
+    {
+        $foreignManual = Ingredient::query()->create([
+            'name' => 'Mieszanka ziół śródziemnomorskich domowa',
+            'normalized_name' => 'mieszanka ziol srodziemnomorskich domowa',
+            'description' => 'Własny produkt innego użytkownika.',
+            'density_g_per_ml' => '0.450000',
+            'is_active' => true,
+        ]);
+
+        $foreignNutrition = new IngredientNutrition([
+            'energy_kcal' => '250.0000',
+            'protein_g' => '10.0000',
+            'carbohydrates_g' => '40.0000',
+            'fat_g' => '5.0000',
+        ]);
+        $foreignNutrition->ingredient_id = $foreignManual->id;
+        $foreignNutrition->source = 'manual';
+        $foreignNutrition->ingredient_source_id = null;
+        $foreignNutrition->save();
+
+        $this->seed(DemoRecipeSeeder::class);
+        $this->seed(DemoRecipeSeeder::class);
+
+        $foreignManual->refresh();
+        $foreignManual->load('aliases', 'nutrition', 'recipeIngredients');
+
+        $this->assertSame('Własny produkt innego użytkownika.', $foreignManual->description);
+        $this->assertSame('0.450000', $foreignManual->density_g_per_ml);
+        $this->assertSame('250.0000', $foreignManual->nutrition?->energy_kcal);
+        $this->assertCount(0, $foreignManual->aliases);
+        $this->assertCount(0, $foreignManual->recipeIngredients);
+
+        // Exactly two manual products share the normalized name: the untouched foreign one and the demo one.
+        $this->assertSame(
+            2,
+            Ingredient::query()
+                ->where('normalized_name', 'mieszanka ziol srodziemnomorskich domowa')
+                ->count()
+        );
+    }
+
+    public function test_demo_seeder_reuses_active_usda_product_without_overwriting_nutrition_and_refuses_inactive_usda_product_for_new_recipes(): void
     {
         $oats = Ingredient::query()->create([
             'name' => 'Cereals, oats, regular and quick, not fortified, dry',
@@ -259,6 +419,21 @@ class DemoRecipeSeederTest extends TestCase
         $bananaSource->external_id = '173944';
         $bananaSource->save();
 
+        // Inactive product must abort atomically without reactivating it or creating new recipes/files.
+        try {
+            $this->seed(DemoRecipeSeeder::class);
+            $this->fail('DemoRecipeSeeder attached an inactive USDA ingredient to new recipes.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('inactive', $e->getMessage());
+        }
+
+        $inactiveBanana->refresh();
+        $this->assertFalse($inactiveBanana->is_active);
+        $this->assertDatabaseCount('recipes', 0);
+        $this->assertSame(0, count(Storage::disk('recipe_images')->allFiles('recipes')));
+
+        // Once reactivated by an admin, seeding succeeds and preserves existing oats nutrition & density.
+        $inactiveBanana->forceFill(['is_active' => true])->save();
         $this->seed(DemoRecipeSeeder::class);
 
         $this->assertSame(
@@ -276,9 +451,102 @@ class DemoRecipeSeederTest extends TestCase
         $this->assertSame('manual', $oats->nutrition?->source);
         $this->assertSame('401.5000', $oats->nutrition?->energy_kcal);
         $this->assertTrue($oats->aliases->contains('normalized_name', 'platki owsiane'));
+    }
 
-        $inactiveBanana->refresh();
-        $this->assertFalse($inactiveBanana->is_active);
+    public function test_demo_seeder_cleans_up_partial_and_earlier_image_files_on_stream_write_failure(): void
+    {
+        $realDisk = Storage::disk('recipe_images');
+        $writeCalls = 0;
+
+        $failingDisk = Mockery::mock($realDisk)->makePartial();
+        $failingDisk->shouldReceive('writeStream')
+            ->andReturnUsing(static function (string $path, $resource) use ($realDisk, &$writeCalls): bool {
+                $writeCalls++;
+
+                if ($writeCalls === 1) {
+                    return $realDisk->writeStream($path, $resource);
+                }
+
+                // Simulate a partial file written to disk before an I/O failure interrupts writeStream().
+                $realDisk->put($path, 'partial-corrupted-bytes');
+
+                throw new RuntimeException('Simulated mid-stream storage failure.');
+            });
+
+        Storage::extend('failing_demo_images', static fn () => $failingDisk);
+        config()->set('filesystems.disks.failing_demo_images', ['driver' => 'failing_demo_images']);
+        config()->set('recipes.image.disk', 'failing_demo_images');
+
+        try {
+            $this->seed(DemoRecipeSeeder::class);
+            $this->fail('DemoRecipeSeeder succeeded despite image writeStream failure.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('Simulated mid-stream storage failure.', $e->getMessage());
+        } finally {
+            config()->set('recipes.image.disk', 'recipe_images');
+        }
+
+        $this->assertSame(2, $writeCalls);
+        $this->assertDatabaseCount('recipes', 0);
+        $this->assertDatabaseCount('recipe_images', 0);
+        $this->assertSame([], $realDisk->allFiles('recipes'));
+    }
+
+    public function test_concurrent_demo_seeder_executions_do_not_duplicate_recipes_or_images(): void
+    {
+        // Subprocesses write to the real configured `recipe_images` disk, not the parent's Storage::fake().
+        Storage::forgetDisk('recipe_images');
+
+        $realDisk = Storage::disk('recipe_images');
+        $filesBefore = $realDisk->allFiles('recipes');
+
+        $env = $this->subprocessEnv('testing');
+        $cmd = [PHP_BINARY, base_path('artisan'), 'db:seed', '--class=DemoRecipeSeeder', '--force'];
+
+        $first = new Process($cmd, base_path(), $env);
+        $second = new Process($cmd, base_path(), $env);
+
+        $newFiles = [];
+
+        try {
+            $first->start();
+            $second->start();
+
+            $first->wait();
+            $second->wait();
+
+            $this->assertSame(0, $first->getExitCode(), $first->getOutput().$first->getErrorOutput());
+            $this->assertSame(0, $second->getExitCode(), $second->getOutput().$second->getErrorOutput());
+
+            $this->assertSame(
+                24,
+                Recipe::query()->where('source_metadata->dataset', DemoRecipesData::DATASET_ID)->count()
+            );
+
+            $images = RecipeImage::query()->get();
+            $this->assertCount(16, $images);
+
+            $filesAfter = $realDisk->allFiles('recipes');
+            $newFiles = array_values(array_diff($filesAfter, $filesBefore));
+            $this->assertCount(16, $newFiles);
+
+            foreach ($images as $image) {
+                $this->assertTrue($realDisk->exists($image->path));
+            }
+        } finally {
+            foreach ($newFiles as $path) {
+                $realDisk->delete($path);
+            }
+        }
+    }
+
+    public function test_default_database_seeder_never_invokes_demo_recipe_seeder(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $this->assertDatabaseMissing('users', ['email' => DemoRecipeSeeder::ANNA_EMAIL]);
+        $this->assertDatabaseMissing('users', ['email' => DemoRecipeSeeder::MAREK_EMAIL]);
+        $this->assertDatabaseCount('recipes', 0);
     }
 
     public function test_demo_dataset_integrates_with_public_catalog_scaling_nutrition_dietary_and_privacy_endpoints(): void
@@ -299,10 +567,10 @@ class DemoRecipeSeederTest extends TestCase
         $page2->assertOk()->assertJsonPath('data.pagination.total', 20);
         $this->assertCount(8, $page2->json('data.items'));
 
-        // Public dietary filters (#49/#50).
+        // Public dietary filters (#49/#50): only recipes with verified diet evidence match.
         $this->getJson('/api/recipes/public?diet=vegan')->assertOk()->assertJsonPath('data.pagination.total', 8);
-        $this->getJson('/api/recipes/public?diet=vegetarian')->assertOk()->assertJsonPath('data.pagination.total', 14);
-        $this->getJson('/api/recipes/public?diet=pescatarian')->assertOk()->assertJsonPath('data.pagination.total', 17);
+        $this->getJson('/api/recipes/public?diet=vegetarian')->assertOk()->assertJsonPath('data.pagination.total', 11);
+        $this->getJson('/api/recipes/public?diet=pescatarian')->assertOk()->assertJsonPath('data.pagination.total', 13);
         $this->getJson('/api/recipes/public?q=curry')->assertOk()->assertJsonPath('data.pagination.total', 1);
 
         // Public image delivery returns 200 WebP.
@@ -320,11 +588,12 @@ class DemoRecipeSeederTest extends TestCase
         // Scaling (#46).
         $this->getJson("/api/recipes/{$oatsRecipe->id}/scaled?servings=4")->assertOk();
 
-        // Nutrition statuses (#48): complete, partial (missing_unit_conversion & missing_nutrient), unavailable.
+        // Nutrition statuses (#48): complete, partial (missing_unit_conversion & missing_nutrition), unavailable.
         $calculator = app(RecipeNutritionCalculator::class);
         $this->assertSame('complete', $calculator->calculate($oatsRecipe->id)->total->status->value);
+        $this->assertSame('complete', $calculator->calculate($this->demoRecipe('krem-pomidorowy-bulion')->id)->total->status->value);
         $this->assertSame('partial', $calculator->calculate($this->demoRecipe('kasza-gryczana-pieczarki')->id)->total->status->value);
-        $this->assertSame('partial', $calculator->calculate($this->demoRecipe('krem-pomidorowy-bulion')->id)->total->status->value);
+        $this->assertSame('partial', $calculator->calculate($this->demoRecipe('papryka-faszerowana-ziola-domowe')->id)->total->status->value);
 
         $marekUnavailable = $this->demoRecipe('domowa-mieszanka-przypraw-korzenna');
         $this->assertSame('unavailable', $calculator->calculate($marekUnavailable->id)->total->status->value);
@@ -332,21 +601,48 @@ class DemoRecipeSeederTest extends TestCase
         $this->getJson("/api/recipes/{$oatsRecipe->id}/nutrition")->assertOk();
         $this->withHeaders($marekHeaders)->getJson("/api/recipes/{$marekUnavailable->id}/nutrition")->assertOk();
 
-        // Dietary classification & personalized compatibility (#49): compatible, incompatible (incl. may_contain), unknown.
+        // Dietary classification & personalized compatibility (#49): compatible, incompatible, unknown.
         $dietaryQuery = app(RecipeDietaryQuery::class);
         $oatsClassification = $dietaryQuery->read($oatsRecipe->id, null, false);
-        $this->assertSame(DietaryPropertyStatus::MayContain, $oatsClassification['allergen:gluten']->status);
+        $this->assertSame(DietaryPropertyStatus::Unknown, $oatsClassification['allergen:gluten']->status);
+
+        $breadSalmon = $this->demoRecipe('tosty-awokado-losos');
+        $greekSalad = $this->demoRecipe('salatka-grecka-feta-oliwki');
+        $porkDish = $this->demoRecipe('schab-duszony-jablka');
 
         $this->assertSame('compatible', $dietaryQuery->read($oatsRecipe->id, $anna, true)->status->value);
-        $this->assertSame('incompatible', $dietaryQuery->read($oatsRecipe->id, $marek, true)->status->value);
-        $this->assertSame('incompatible', $dietaryQuery->read($annaPrivate->id, $anna, true)->status->value);
+        $this->assertSame('incompatible', $dietaryQuery->read($porkDish->id, $anna, true)->status->value);
+        $this->assertSame('unknown', $dietaryQuery->read($greekSalad->id, $anna, true)->status->value);
+
+        $this->assertSame('incompatible', $dietaryQuery->read($breadSalmon->id, $marek, true)->status->value);
+        $this->assertSame('incompatible', $dietaryQuery->read($porkDish->id, $marek, true)->status->value);
+        $this->assertSame('unknown', $dietaryQuery->read($oatsRecipe->id, $marek, true)->status->value);
 
         $marekUnknown = $this->demoRecipe('papryka-faszerowana-ziola-domowe');
         $this->assertSame('unknown', $dietaryQuery->read($marekUnknown->id, $marek, true)->status->value);
 
         $this->getJson("/api/recipes/{$oatsRecipe->id}/dietary-classification")->assertOk();
         $this->withHeaders($annaHeaders)->getJson("/api/recipes/{$oatsRecipe->id}/compatibility")->assertOk();
-        $this->withHeaders($marekHeaders)->getJson("/api/recipes/{$marekUnknown->id}/compatibility")->assertOk();
+        $this->withHeaders($marekHeaders)->getJson("/api/recipes/{$breadSalmon->id}/compatibility")->assertOk();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function subprocessEnv(string $appEnv): array
+    {
+        $db = config('database.connections.pgsql');
+
+        return [
+            'APP_ENV' => $appEnv,
+            'DB_CONNECTION' => 'pgsql',
+            'DB_HOST' => (string) $db['host'],
+            'DB_PORT' => (string) $db['port'],
+            'DB_DATABASE' => (string) $db['database'],
+            'DB_USERNAME' => (string) $db['username'],
+            'DB_PASSWORD' => (string) $db['password'],
+            'DEMO_SEED_PASSWORD' => self::TEST_PASSWORD,
+        ];
     }
 
     private function demoRecipe(string $demoKey): Recipe

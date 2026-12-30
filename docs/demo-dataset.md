@@ -18,9 +18,11 @@ Model danych: [recipes-data-model.md](recipes-data-model.md). Katalog produktów
 - Seeder `Database\Seeders\DemoRecipeSeeder` jest uruchamiany **wyłącznie jawnie**
   i nie jest wywoływany z `DatabaseSeeder`. Pozostaje niezależny od
   `DevelopmentUserSeeder` oraz syntetycznego `RecipesDataTestSeeder`.
-- Działa wyłącznie w środowiskach `local` i `testing` — próba uruchomienia w
-  innym środowisku (np. `staging`, `production`) kończy się wyjątkiem przed
-  jakimkolwiek zapisem.
+- Działa wyłącznie w środowiskach `local` i `testing`. Dodatkowo odrzuca
+  nadpisanie środowiska opcją CLI `--env` (np. `--env=local` przy
+  `APP_ENV=production`) oraz weryfikuje spójnie `app()->environment()`,
+  `config('app.env')` i zmienną procesową `APP_ENV`, aby uniemożliwić
+  przypadkowe uruchomienie przeciwko bazie `staging` lub `production`.
 - Wymaga hasła dla kont demonstracyjnych przekazanego przez zmienną
   środowiskową `DEMO_SEED_PASSWORD` (odczytywaną przez
   `config('recipes.demo.seed_password')`). Żadne hasło nie jest przechowywane
@@ -32,15 +34,20 @@ Model danych: [recipes-data-model.md](recipes-data-model.md). Katalog produktów
 
 ### Uruchomienie w Docker Compose
 
+Podobnie jak w przypadku `DevelopmentUserSeeder`, `docker-compose.yaml` nie
+przekazuje zmiennej `DEMO_SEED_PASSWORD` do kontenera `backend` — hasło należy
+przekazać jawnie podczas wywołania polecenia `docker compose exec`:
+
 ```powershell
-docker compose exec -e DEMO_SEED_PASSWORD="<twoje-lokalne-haslo>" backend php artisan db:seed --class=DemoRecipeSeeder
+$env:DEMO_SEED_PASSWORD = Read-Host "Hasło kont demonstracyjnych"
+docker compose exec -e DEMO_SEED_PASSWORD backend php artisan db:seed --class=DemoRecipeSeeder
+Remove-Item Env:DEMO_SEED_PASSWORD
 ```
 
-Można też jednorazowo dopisać `DEMO_SEED_PASSWORD=...` w lokalnym pliku `.env`
-(poza repozytorium) i uruchamiać krótsze polecenie:
+Jednolinijkowo (np. w lokalnym skrypcie):
 
 ```powershell
-docker compose exec backend php artisan db:seed --class=DemoRecipeSeeder
+docker compose exec -e DEMO_SEED_PASSWORD="<twoje-lokalne-haslo>" backend php artisan db:seed --class=DemoRecipeSeeder
 ```
 
 ---
@@ -48,39 +55,92 @@ docker compose exec backend php artisan db:seed --class=DemoRecipeSeeder
 ## 2. Konta demonstracyjne i izolacja danych
 
 Seeder tworzy (jeśli nie istnieją) wyłącznie dwa zwykłe konta użytkowników
-(`role = user`, nigdy `admin`) wraz z profilami żywieniowymi. Istniejące konta
-o tych samych adresach e-mail nie są modyfikowane ani awansowane.
+(`role = user`, nigdy `admin`) wraz z profilami żywieniowymi.
+
+- Jeśli pod adresem `demo.anna@mealmind.local` lub `demo.marek@mealmind.local`
+  istnieje już konto administratora albo inne istniejące konto niebędące kontem
+  demonstracyjnym (nie posiada przepisów tego zbioru i nie zgadza się z nazwą
+  oraz hasłem demonstracyjnym), seeder **przerywa pracę atomowo przed zapisem**
+  i nie przypisuje przepisów do cudzego konta.
+- Każde konto posiada **2 własne przepisy prywatne** (łącznie 4), niewidoczne
+  w publicznym katalogu ani dla drugiego użytkownika (HTTP `404` zgodnie
+  z kontraktem bezpieczeństwa).
 
 | Konto | E-mail | Profil żywieniowy | Przeznaczenie w testach #49 |
 | --- | --- | --- | --- |
-| Anna Demo | `demo.anna@mealmind.local` | Dieta `vegetarian`, alergia `peanuts`, nietolerancja `lactose`, cel `maintain` (2000 kcal) | Zgodność z daniami roślinnymi i bezlaktozowymi; niezgodność z nabiałem, mięsem, rybami oraz orzeszkami ziemnymi |
-| Marek Demo | `demo.marek@mealmind.local` | Dieta `pescatarian`, alergia `gluten`, ograniczenie `pork`, cel `gain_muscle` (2600 kcal) | Zgodność z daniami rybnymi i bezglutenowymi; niezgodność z mięsem, pieczywem/makaronem oraz przypadkiem `may_contain` dla płatków owsianych |
-
-Każde konto posiada **2 własne przepisy prywatne** (łącznie 4), niewidoczne
-w publicznym katalogu ani dla drugiego użytkownika (HTTP `404` zgodnie
-z kontraktem bezpieczeństwa).
+| Anna Demo | `demo.anna@mealmind.local` | Dieta `vegetarian`, cel `maintain` (2000 kcal) | Zgodność (`compatible`) z daniami wegańskimi i wegetariańskimi, niezgodność (`incompatible`) z mięsem i rybami, status `unknown` dla dań z niepewną podpuszczką/pieczywem komercyjnym |
+| Marek Demo | `demo.marek@mealmind.local` | Dieta `pescatarian`, alergia `gluten`, ograniczenie `pork`, cel `gain_muscle` (2600 kcal) | Niezgodność (`incompatible`) z mięsem (w tym wieprzowiną) oraz produktami z potwierdzonym glutenem (chleb, makaron, mąka, sos sojowy); uczciwe `unknown` dla produktów bez potwierdzonej deklaracji braku glutenu |
 
 ---
 
-## 3. Produkty katalogowe, dane USDA i klasyfikacja dietetyczna
+## 3. Produkty katalogowe i pochodzenie danych USDA
 
 Zbiór wykorzystuje **60 produktów** zdefiniowanych w
 `backend/database/seeders/Data/DemoIngredientsData.php`:
 
-- **58 produktów z autentycznymi danymi USDA FoodData Central SR Legacy (`sr_legacy_2018-04`, licencja CC0 1.0):**
+- **59 produktów z autentycznymi danymi USDA FoodData Central SR Legacy (`sr_legacy_2018-04`, licencja CC0 1.0):**
   - każdy produkt posiada rzeczywisty `fdc_id` (`ingredient_sources.source = 'usda_fdc'`, `external_id`), oryginalną nazwę `source_name` oraz wartości odżywcze na 100 g pochodzące z oficjalnego wydania `sr_legacy_2018-04`;
   - produkty są dopasowywane wyłącznie po parze `(source = 'usda_fdc', external_id)` — seeder współpracuje z komendą `php artisan ingredients:import-usda` w dowolnej kolejności bez tworzenia duplikatów, bez nadpisywania istniejących danych żywieniowych (w tym ręcznych) i bez reaktywacji zdezaktywowanych produktów;
-  - polskie nazwy wyszukiwania dodawane są jako aliasy (`ingredient_aliases`), a brakujące gęstości (`density_g_per_ml`) i przeliczniki sztuk (`ingredient_unit_conversions`) uzupełniane są wyłącznie wtedy, gdy dany produkt jeszcze ich nie ma (na podstawie `food_portion.csv` z USDA SR Legacy).
-- **2 produkty ręczne dla realistycznych przypadków niekompletnych:**
-  - `Bulion warzywny domowy z selerem` — częściowy rekord żywieniowy (`energy_kcal` i `protein_g` podane, `carbohydrates_g` oraz `fat_g` równe `NULL`) oraz alergen `celery`;
-  - `Mieszanka ziół śródziemnomorskich domowa` — celowo bez rekordu żywieniowego i bez przypisań dietetycznych (status `unknown` w #49 oraz `partial`/`unavailable` w #48).
-- **Klasyfikacja dietetyczna (#49):**
-  - wszystkie oceny dietetyczne zapisywane są wyłącznie przez `IngredientDietaryPropertyWriter` z jawnym identyfikatorem źródła `review:mealmind-demo-v1` (niezależnie od USDA i tagów);
-  - płatki owsiane posiadają udokumentowany status `may_contain` dla alergenu i nietolerancji glutenu, co pozwala zweryfikować ostrzeżenia i niezgodność przy profilu z alergią na gluten.
+  - jeśli istniejący produkt USDA wymagany przez nowy (jeszcze nieutworzony) przepis demonstracyjny ma `is_active = false`, seeder **przerywa pracę atomowo** — nie reaktywuje produktu i nie zapisuje nowego przepisu z nieaktywnym składnikiem;
+  - polskie nazwy wyszukiwania dodawane są jako aliasy (`ingredient_aliases`), a brakujące gęstości (`density_g_per_ml`) i przeliczniki sztuk (`ingredient_unit_conversions`) uzupełniane są wyłącznie wtedy, gdy wynikają bezpośrednio z `food_portion.csv` USDA SR Legacy i dany produkt jeszcze ich nie posiada (np. `Jogurt grecki naturalny 0%` o `fdc_id = 170894` ma wyłącznie porcję `1 container = 170 g`, dlatego jego `density_g_per_ml` pozostaje `NULL`).
+- **1 produkt ręczny dla realistycznych przypadków niekompletnych:**
+  - `Mieszanka ziół śródziemnomorskich domowa` (`homemade_herb_blend`) — celowo bez rekordu żywieniowego, bez gęstości i bez ocen dietetycznych (status `unknown` w #49 oraz `partial`/`unavailable` w #48);
+  - podczas seedowania produkt ręczny **nigdy nie dopasowuje się do cudzych istniejących produktów ręcznych o tej samej nazwie** ani ich nie modyfikuje — przy ponownym uruchomieniu rozpoznawany jest wyłącznie rekord powiązany z przepisami zbioru `mealmind_demo_v1`.
 
 ---
 
-## 4. Zakres 24 przepisów demonstracyjnych
+## 4. Przegląd klasyfikacji dietetycznej (`#dietary-review-v1`) {#dietary-review-v1}
+
+Wszystkie oceny zapisywane przez `DemoRecipeSeeder` przechodzą przez
+`IngredientDietaryPropertyWriter` ze źródłem
+`docs/demo-dataset.md#dietary-review-v1` i stosują zasadę **braku
+niepotwierdzonych deklaracji we wspólnym katalogu**:
+
+1. **Brak domyślnych `absent` dla alergenów i nietolerancji:** z samej nazwy
+   generycznego produktu USDA SR Legacy nie da się potwierdzić braku
+   zanieczyszczeń krzyżowych (np. mleka, jaj, orzechów czy glutenu), dlatego
+   alergeny i nietolerancje nie są oznaczane jako `absent` — pozostają
+   nieocenione (`unknown`).
+2. **Brak spekulatywnego `may_contain`:** nie zapisujemy `may_contain` (np.
+   dla płatków owsianych) bez konkretnej etykiety produktu.
+3. **Wyłącznie fakty wynikające wprost z tożsamości produktu USDA:**
+   - **Jednoskładnikowe produkty roślinne** (warzywa, owoce, nasiona, ziarna,
+     oleje, przyprawy, woda, sól, napój sojowy, tofu, sos sojowy z soi i
+     pszenicy): `diet:vegan = present`, `restriction:pork = absent`,
+     `restriction:beef = absent` oraz wyłącznie jawnie obecne alergeny
+     wynikające ze składu (`soy`, `tree_nuts`, `peanuts`, `sesame`, `celery`,
+     `gluten`).
+   - **Produkty odzwierzęce bez niepewnej podpuszczki** (jaja, mleko, śmietanka,
+     jogurt naturalny, masło, miód): `diet:vegan = absent`,
+     `diet:vegetarian = present`, `restriction:pork = absent`,
+     `restriction:beef = absent` oraz potwierdzone alergeny/nietolerancje
+     (`eggs`, `milk`, a `lactose = present` dla płynnego mleka, śmietanki i
+     jogurtu).
+   - **Sery** (parmezan, feta, twarożek): USDA SR Legacy nie rozstrzyga rodzaju
+     podpuszczki ani bezlaktozowości parmezanu — zapisujemy wyłącznie
+     `diet:vegan = absent`, `restriction:pork = absent`,
+     `restriction:beef = absent`, `allergen:milk = present` (oraz
+     `intolerance:lactose = present` dla świeżego twarożku i fety). Statusy
+     `vegetarian`/`pescatarian` pozostają uczciwie `unknown`.
+   - **Komercyjne produkty zbożowe złożone** (`Bread, whole-wheat, commercially
+     prepared` `172688` i `Pasta, dry, unenriched` `168927`): generyczny opis
+     nie wyklucza dodatku jaj lub mleka — zapisujemy wyłącznie potwierdzone
+     `allergen:gluten = present` i `intolerance:gluten = present`.
+   - **Ryby** (łosoś, tuńczyk): `diet:vegan = absent`, `diet:vegetarian = absent`,
+     `diet:pescatarian = present`, `allergen:fish = present`,
+     `restriction:pork = absent`, `restriction:beef = absent`.
+   - **Mięso i drób** (kurczak, wołowina, schab wieprzowy): `diet:vegan = absent`,
+     `diet:vegetarian = absent`, `diet:pescatarian = absent`, a dla wołowiny
+     i wieprzowiny odpowiednio `restriction:beef = present` i
+     `restriction:pork = present`.
+4. **Ochrona istniejących ocen:** w przypadku konfliktu z wcześniej
+   udokumentowaną oceną (`DietaryClassificationConflict`) seeder zachowuje
+   istniejącą ocenę z ostrzeżeniem i nie przerywa ani nie blokuje kolejnych
+   uruchomień.
+
+---
+
+## 5. Zakres 24 przepisów demonstracyjnych
 
 Wszystkie przepisy tworzone są jako ręczne przepisy użytkowników
 (`owner_type = user`, `source = manual`, `external_id = NULL`,
@@ -88,29 +148,29 @@ Wszystkie przepisy tworzone są jako ręczne przepisy użytkowników
 przygotowania od **5 do 75 minut**, porcje od **1 do 6** oraz wszystkie trzy
 grupy jednostek (`mass`, `volume`, `count`).
 
-| # | Klucz (`demo_key`) | Tytuł | Kategoria | Widoczność | Czas / porcje | Zdjęcie | Żywienie (#48) | Profil dietetyczny (#49) |
+| # | Klucz (`demo_key`) | Tytuł | Kategoria | Widoczność | Czas / porcje | Zdjęcie | Żywienie (#48) | Klasyfikacja dietetyczna (#49) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `owsianka-banan-orzechy` | Owsianka z bananem i orzechami włoskimi | Śniadania | `public` | 12 min / 2 | Tak | `complete` | `vegan`; `soy`, `tree_nuts`, `gluten: may_contain` |
+| 1 | `owsianka-banan-orzechy` | Owsianka z bananem i orzechami włoskimi | Śniadania | `public` | 12 min / 2 | Tak | `complete` | `vegan`; `soy`, `tree_nuts` |
 | 2 | `szakszuka-pomidorowa` | Szakszuka pomidorowa z czosnkiem | Śniadania | `public` | 20 min / 2 | Tak | `complete` | `vegetarian`; `eggs` |
-| 3 | `tosty-awokado-losos` | Tosty pełnoziarniste z awokado i wędzonym łososiem | Śniadania | `public` | 10 min / 2 | Tak | `complete` | `pescatarian`; `gluten`, `fish` |
-| 4 | `jajecznica-maslo-szczypiorek` | Jajecznica na maśle ze szczypiorkiem | Śniadania | `public` | 8 min / 1 | Nie | `complete` | `vegetarian`; `eggs`, `milk`, `lactose`, `gluten` |
-| 5 | `curry-ciecierzyca-szpinak` | Curry z ciecierzycy i szpinaku na mleczku kokosowym | Obiady | `public` | 30 min / 4 | Tak | `complete` | `vegan`; bez głównych alergenów |
+| 3 | `tosty-awokado-losos` | Tosty pełnoziarniste z awokado i wędzonym łososiem | Śniadania | `public` | 10 min / 2 | Tak | `complete` | `diet:pescatarian = unknown` (chleb komercyjny); `gluten`, `fish` |
+| 4 | `jajecznica-maslo-szczypiorek` | Jajecznica na maśle ze szczypiorkiem | Śniadania | `public` | 8 min / 1 | Nie | `complete` | `vegetarian`; `eggs`, `milk` |
+| 5 | `curry-ciecierzyca-szpinak` | Curry z ciecierzycy i szpinaku na mleczku kokosowym | Obiady | `public` | 30 min / 4 | Tak | `complete` | `vegan` |
 | 6 | `losos-pieczony-brokuly-ryz` | Łosoś pieczony z brokułami i ryżem | Obiady | `public` | 35 min / 2 | Tak | `complete` | `pescatarian`; `fish` |
 | 7 | `makaron-kurczak-suszone-pomidory` | Makaron z kurczakiem i suszonymi pomidorami w sosie śmietanowym | Obiady | `public` | 25 min / 4 | Tak | `complete` | mięsne (drób); `gluten`, `milk`, `lactose` |
 | 8 | `gulasz-wolowy-warzywa` | Gulasz wołowy z marchewką i ziemniakami | Obiady | `public` | 75 min / 6 | Tak | `complete` | mięsne (`restriction:beef`) |
 | 9 | `schab-duszony-jablka` | Schab duszony z jabłkami i cebulą | Obiady | `public` | 50 min / 4 | Nie | `complete` | mięsne (`restriction:pork`) |
 | 10 | `tofu-teriyaki-sezam-ryz` | Tofu marynowane w sosie sojowym z sezamem i ryżem | Obiady | `public` | 25 min / 2 | Tak | `complete` | `vegan`; `soy`, `gluten`, `sesame` |
 | 11 | `kasza-gryczana-pieczarki` | Kasza gryczana z duszonymi pieczarkami i cebulą | Kolacje | `public` | 25 min / 2 | Nie | `partial` | `vegan`; sól w `pinch` (brak przelicznika masy) |
-| 12 | `twarozek-szczypiorek-chleb` | Twarożek ze szczypiorkiem na pełnoziarnistym pieczywie | Kolacje | `public` | 10 min / 2 | Tak | `complete` | `vegetarian`; `milk`, `lactose`, `gluten` |
-| 13 | `placki-twarogowe-jablko` | Placki twarogowe z tartym jabłkiem | Kolacje | `public` | 20 min / 3 | Nie | `complete` | `vegetarian`; `milk`, `lactose`, `eggs`, `gluten` |
-| 14 | `krem-pomidorowy-bulion` | Zupa krem z pomidorów na domowym bulionie | Zupy | `public` | 35 min / 4 | Tak | `partial` | `vegan`; `celery`, niepełny rekord bulionu |
-| 15 | `zupa-czerwona-soczewica-imbir` | Rozgrzewająca zupa z czerwonej soczewicy i imbiru | Zupy | `public` | 30 min / 4 | Tak | `complete` | `vegan`; bez głównych alergenów |
-| 16 | `salatka-grecka-feta-oliwki` | Sałatka grecka z serem feta i oliwkami | Sałatki | `public` | 15 min / 2 | Tak | `complete` | `vegetarian`; `milk`, `lactose` |
+| 12 | `twarozek-szczypiorek-chleb` | Twarożek ze szczypiorkiem na pełnoziarnistym pieczywie | Kolacje | `public` | 10 min / 2 | Tak | `complete` | `diet:vegetarian = unknown` (ser + chleb komercyjny); `milk`, `lactose`, `gluten` |
+| 13 | `placki-twarogowe-jablko` | Placki twarogowe z tartym jabłkiem | Kolacje | `public` | 20 min / 3 | Nie | `complete` | `diet:vegetarian = unknown` (ser); `milk`, `lactose`, `eggs`, `gluten` |
+| 14 | `krem-pomidorowy-bulion` | Zupa krem z pomidorów z selerem naciowym | Zupy | `public` | 35 min / 4 | Tak | `complete` | `vegan`; `celery` (USDA `169988`) |
+| 15 | `zupa-czerwona-soczewica-imbir` | Rozgrzewająca zupa z czerwonej soczewicy i imbiru | Zupy | `public` | 30 min / 4 | Tak | `complete` | `vegan` |
+| 16 | `salatka-grecka-feta-oliwki` | Sałatka grecka z serem feta i oliwkami | Sałatki | `public` | 15 min / 2 | Tak | `complete` | `diet:vegetarian = unknown` (feta); `milk`, `lactose` |
 | 17 | `salatka-tunczyk-kukurydza-jajko` | Sałatka z tuńczykiem, kukurydzą i jajkiem | Sałatki | `public` | 15 min / 2 | Tak | `complete` | `pescatarian`; `fish`, `eggs` |
 | 18 | `hummus-klasyczny-tahini` | Hummus klasyczny z tahini i oliwą | Przekąski | `public` | 10 min / 4 | Tak | `complete` | `vegan`; `sesame` |
 | 19 | `pudding-chia-borowki` | Pudding chia na napoju sojowym z borówkami | Desery | `public` | 10 min / 2 | Tak | `complete` | `vegan`; `soy` |
 | 20 | `koktajl-banan-borowki-jogurt` | Koktajl bananowo-borówkowy na jogurcie greckim | Napoje | `public` | 5 min / 2 | Tak | `complete` | `vegetarian`; `milk`, `lactose` |
-| 21 | `kulki-daktylowe-maslo-orzechowe` | Kulki energetyczne z daktyli i masła orzechowego | Przekąski | `private` (Anna) | 15 min / 4 | Nie | `complete` | `vegan`; `peanuts`, `gluten: may_contain` |
+| 21 | `kulki-daktylowe-maslo-orzechowe` | Kulki energetyczne z daktyli i masła orzechowego | Przekąski | `private` (Anna) | 15 min / 4 | Nie | `complete` | `vegan`; `peanuts` |
 | 22 | `pieczone-jablka-cynamon-miod` | Pieczone jabłka z cynamonem, orzechami i miodem | Desery | `private` (Anna) | 35 min / 2 | Nie | `complete` | `vegetarian`; `tree_nuts` |
 | 23 | `papryka-faszerowana-ziola-domowe` | Papryka pieczona z ryżem i domową mieszanką ziół | Obiady | `private` (Marek) | 45 min / 2 | Nie | `partial` | `unknown` (domowa mieszanka ziół) |
 | 24 | `domowa-mieszanka-przypraw-korzenna` | Domowa mieszanka przypraw ziołowo-korzennych | Przekąski | `private` (Marek) | 5 min / 4 | Nie | `unavailable` | `unknown` (brak danych żywieniowych i przeliczników) |
@@ -118,13 +178,14 @@ grupy jednostek (`mass`, `volume`, `count`).
 Podsumowanie katalogu publicznego (20 przepisów = 2 pełne strony paginacji po 12 i 8 pozycji):
 
 - `diet=vegan`: 8 przepisów,
-- `diet=vegetarian`: 14 przepisów,
-- `diet=pescatarian`: 17 przepisów,
-- dania mięsne: 3 przepisy (drób, wołowina, wieprzowina).
+- `diet=vegetarian`: 11 przepisów,
+- `diet=pescatarian`: 13 przepisów,
+- dania mięsne: 3 przepisy (drób, wołowina, wieprzowina),
+- dania ze statusem `unknown` dla diety (komercyjne pieczywo / sery podpuszczkowe): 4 przepisy.
 
 ---
 
-## 5. Zdjęcia demonstracyjne i pochodzenie zasobów
+## 6. Zdjęcia demonstracyjne i pochodzenie zasobów
 
 - **16 przepisów publicznych** posiada lokalne zdjęcia w katalogu
   `backend/database/seeders/assets/demo-recipes/` w jednolitym formacie
@@ -135,18 +196,23 @@ Podsumowanie katalogu publicznego (20 przepisów = 2 pełne strony paginacji po 
 - Podczas seedowania każdy plik przechodzi walidację `RecipeImageInspector`
   i jest kopiowany pod nową unikalną nazwą UUID na skonfigurowany prywatny dysk
   `recipe_images` (z zapisem metadanych w `recipe_images`, w tym `license` i
-  `attribution`). Aplikacja nie pobiera zdjęć z zewnętrznych adresów URL.
+  `attribution`). W razie błędu zapisu strumienia lub wycofania transakcji
+  niedokończone oraz wcześniej zapisane w tym przebiegu pliki są natychmiast
+  usuwane.
 - **Pochodzenie i prawa:** wszystkie 16 grafik zostało wygenerowanych przez AI
   specjalnie na potrzeby zbioru demonstracyjnego projektu MealMind jako lekkie
-  materiały projektowe z prawem dystrybucji w repozytorium (bez zależności od
-  zewnętrznych licencji zdjęć stockowych).
+  materiały projektowe z prawem dystrybucji w repozytorium.
 
 ---
 
-## 6. Idempotencja i ochrona edycji użytkownika
+## 7. Atomowość, współbieżność i idempotencja
 
-Każdy przepis demonstracyjny jest identyfikowany deterministycznie przez obiekt
-JSON w kolumnie `recipes.source_metadata`:
+- Cały przebieg `DemoRecipeSeeder` wykonuje się w jednej transakcji bazodanowej
+  serializowanej przez PostgreSQL `pg_advisory_xact_lock`, co zapobiega
+  duplikowaniu przepisów i plików zdjęć przy równoległych uruchomieniach oraz
+  gwarantuje brak częściowych zapisów w razie błędu.
+- Każdy przepis demonstracyjny jest identyfikowany przez obiekt JSON w kolumnie
+  `recipes.source_metadata`:
 
 ```json
 {
@@ -166,7 +232,7 @@ Ponieważ operacje edycji w `RecipeService::update()` nie nadpisują pola
 
 ---
 
-## 7. Weryfikacja automatyczna
+## 8. Weryfikacja automatyczna
 
 ```powershell
 docker compose exec backend php artisan test --filter=DemoRecipeSeederTest

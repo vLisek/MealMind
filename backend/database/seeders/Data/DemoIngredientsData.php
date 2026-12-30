@@ -13,8 +13,10 @@ namespace Database\Seeders\Data;
  * - Densities (`density_g_per_ml`) and unit conversions (`grams_per_unit`)
  *   derive from USDA SR Legacy `food_portion.csv`.
  * - Dietary properties are documented independently of USDA with explicit
- *   review provenance (`review:mealmind-demo-v1`), following #49 rules.
- * - Two manual demo products (`homemade_veg_broth`, `homemade_herb_blend`)
+ *   review provenance (`docs/demo-dataset.md#dietary-review-v1`), recording only
+ *   facts verifiable from the USDA SR Legacy food identity.
+ * - One manual demo product (`homemade_herb_blend`, with null nutrition and
+ *   no dietary assessments)
  *   provide realistic incomplete-data cases for #48 (`partial`, `unavailable`)
  *   and #49 (`unknown`).
  */
@@ -24,36 +26,31 @@ final class DemoIngredientsData
 
     public const CONVERSION_SOURCE = 'usda_sr_legacy_2018-04_food_portion';
 
-    public const DIETARY_REVIEW_SOURCE = 'review:mealmind-demo-v1';
+    public const DIETARY_REVIEW_SOURCE = 'docs/demo-dataset.md#dietary-review-v1';
 
     /**
-     * Common dietary baseline for unprocessed single-ingredient plant foods.
+     * Conservative dietary baseline for plant-derived USDA SR Legacy entries.
      *
+     * Never writes undocumented `absent` allergen/intolerance declarations or
+     * speculative `may_contain` flags into the shared catalog.
+     *
+     * @param  array<string, string>  $overrides
      * @return array<string, string>
      */
     private static function plainPlantDietary(array $overrides = []): array
     {
         return array_merge([
             'diet:vegan' => 'present',
-            'allergen:gluten' => 'absent',
-            'allergen:milk' => 'absent',
-            'allergen:eggs' => 'absent',
-            'allergen:peanuts' => 'absent',
-            'allergen:tree_nuts' => 'absent',
-            'allergen:soy' => 'absent',
-            'allergen:fish' => 'absent',
-            'allergen:sesame' => 'absent',
-            'allergen:celery' => 'absent',
-            'intolerance:lactose' => 'absent',
-            'intolerance:gluten' => 'absent',
             'restriction:pork' => 'absent',
             'restriction:beef' => 'absent',
         ], $overrides);
     }
 
     /**
-     * Common dietary baseline for vegetarian dairy / egg / honey products.
+     * Conservative dietary baseline for non-rennet vegetarian animal products
+     * (eggs, fluid dairy, butter, cream, yogurt, honey).
      *
+     * @param  array<string, string>  $overrides
      * @return array<string, string>
      */
     private static function vegetarianDietary(array $overrides = []): array
@@ -61,69 +58,58 @@ final class DemoIngredientsData
         return array_merge([
             'diet:vegan' => 'absent',
             'diet:vegetarian' => 'present',
-            'allergen:gluten' => 'absent',
-            'allergen:milk' => 'absent',
-            'allergen:eggs' => 'absent',
-            'allergen:peanuts' => 'absent',
-            'allergen:tree_nuts' => 'absent',
-            'allergen:soy' => 'absent',
-            'allergen:fish' => 'absent',
-            'allergen:sesame' => 'absent',
-            'allergen:celery' => 'absent',
-            'intolerance:lactose' => 'absent',
-            'intolerance:gluten' => 'absent',
             'restriction:pork' => 'absent',
             'restriction:beef' => 'absent',
         ], $overrides);
     }
 
     /**
-     * Common dietary baseline for fish products.
+     * Conservative baseline for cheeses whose USDA SR Legacy entries do not
+     * specify microbial vs animal rennet.
      *
+     * @param  array<string, string>  $overrides
      * @return array<string, string>
      */
-    private static function fishDietary(): array
+    private static function cheeseDietary(array $overrides = []): array
     {
-        return [
+        return array_merge([
             'diet:vegan' => 'absent',
-            'diet:vegetarian' => 'absent',
-            'diet:pescatarian' => 'present',
-            'allergen:gluten' => 'absent',
-            'allergen:milk' => 'absent',
-            'allergen:eggs' => 'absent',
-            'allergen:peanuts' => 'absent',
-            'allergen:tree_nuts' => 'absent',
-            'allergen:soy' => 'absent',
-            'allergen:fish' => 'present',
-            'allergen:sesame' => 'absent',
-            'allergen:celery' => 'absent',
-            'intolerance:lactose' => 'absent',
-            'intolerance:gluten' => 'absent',
             'restriction:pork' => 'absent',
             'restriction:beef' => 'absent',
-        ];
+            'allergen:milk' => 'present',
+        ], $overrides);
     }
 
     /**
-     * Common dietary baseline for meat products.
+     * Conservative dietary baseline for fish entries.
      *
+     * @param  array<string, string>  $overrides
+     * @return array<string, string>
+     */
+    private static function fishDietary(array $overrides = []): array
+    {
+        return array_merge([
+            'diet:vegan' => 'absent',
+            'diet:vegetarian' => 'absent',
+            'diet:pescatarian' => 'present',
+            'allergen:fish' => 'present',
+            'restriction:pork' => 'absent',
+            'restriction:beef' => 'absent',
+        ], $overrides);
+    }
+
+    /**
+     * Conservative dietary baseline for meat and poultry entries.
+     *
+     * @param  array<string, string>  $overrides
      * @return array<string, string>
      */
     private static function meatDietary(array $overrides = []): array
     {
         return array_merge([
+            'diet:vegan' => 'absent',
+            'diet:vegetarian' => 'absent',
             'diet:pescatarian' => 'absent',
-            'allergen:gluten' => 'absent',
-            'allergen:milk' => 'absent',
-            'allergen:eggs' => 'absent',
-            'allergen:peanuts' => 'absent',
-            'allergen:tree_nuts' => 'absent',
-            'allergen:soy' => 'absent',
-            'allergen:fish' => 'absent',
-            'allergen:sesame' => 'absent',
-            'allergen:celery' => 'absent',
-            'intolerance:lactose' => 'absent',
-            'intolerance:gluten' => 'absent',
             'restriction:pork' => 'absent',
             'restriction:beef' => 'absent',
         ], $overrides);
@@ -168,14 +154,7 @@ final class DemoIngredientsData
                     'fat_g' => '6.5200',
                 ],
                 'conversions' => [],
-                'dietary' => self::plainPlantDietary([
-                    'allergen:gluten' => 'may_contain',
-                    'intolerance:gluten' => 'may_contain',
-                ]),
-                'dietary_notes' => [
-                    'allergen:gluten' => 'Owies niecertyfikowany może zawierać śladowe ilości glutenu z linii produkcyjnych.',
-                    'intolerance:gluten' => 'Owies niecertyfikowany może zawierać śladowe ilości glutenu.',
-                ],
+                'dietary' => self::plainPlantDietary(),
             ],
             'banana' => [
                 'name' => 'Banan',
@@ -400,7 +379,6 @@ final class DemoIngredientsData
                 'conversions' => [],
                 'dietary' => self::vegetarianDietary([
                     'allergen:milk' => 'present',
-                    'intolerance:lactose' => 'present',
                 ]),
             ],
             'chives' => [
@@ -441,10 +419,10 @@ final class DemoIngredientsData
                 'conversions' => [
                     'slice' => '32.000000',
                 ],
-                'dietary' => self::plainPlantDietary([
+                'dietary' => [
                     'allergen:gluten' => 'present',
                     'intolerance:gluten' => 'present',
-                ]),
+                ],
             ],
             'avocado' => [
                 'name' => 'Awokado',
@@ -638,10 +616,10 @@ final class DemoIngredientsData
                     'fat_g' => '1.5100',
                 ],
                 'conversions' => [],
-                'dietary' => self::plainPlantDietary([
+                'dietary' => [
                     'allergen:gluten' => 'present',
                     'intolerance:gluten' => 'present',
-                ]),
+                ],
             ],
             'sun_dried_tomatoes' => [
                 'name' => 'Pomidory suszone',
@@ -701,10 +679,7 @@ final class DemoIngredientsData
                     'fat_g' => '27.8400',
                 ],
                 'conversions' => [],
-                'dietary' => self::vegetarianDietary([
-                    'allergen:milk' => 'present',
-                    'intolerance:lactose' => 'absent',
-                ]),
+                'dietary' => self::cheeseDietary(),
             ],
             'beef' => [
                 'name' => 'Wołowina łopatka chuda',
@@ -893,8 +868,7 @@ final class DemoIngredientsData
                     'fat_g' => '2.2700',
                 ],
                 'conversions' => [],
-                'dietary' => self::vegetarianDietary([
-                    'allergen:milk' => 'present',
+                'dietary' => self::cheeseDietary([
                     'intolerance:lactose' => 'present',
                 ]),
             ],
@@ -994,8 +968,7 @@ final class DemoIngredientsData
                     'fat_g' => '21.4900',
                 ],
                 'conversions' => [],
-                'dietary' => self::vegetarianDietary([
-                    'allergen:milk' => 'present',
+                'dietary' => self::cheeseDietary([
                     'intolerance:lactose' => 'present',
                 ]),
             ],
@@ -1327,7 +1300,7 @@ final class DemoIngredientsData
                     ['name' => 'Jogurt grecki naturalny', 'locale' => 'pl'],
                     ['name' => 'Plain Greek yogurt', 'locale' => 'en'],
                 ],
-                'density_g_per_ml' => '1.030000',
+                'density_g_per_ml' => null,
                 'nutrition' => [
                     'energy_kcal' => '59.0000',
                     'protein_g' => '10.1900',
@@ -1343,20 +1316,20 @@ final class DemoIngredientsData
 
             // --- Manual catalog products for realistic incomplete nutrition & dietary cases ---
 
-            'homemade_veg_broth' => [
-                'name' => 'Bulion warzywny domowy z selerem',
-                'description' => 'Produkt ręczny z częściowym rekordem wartości odżywczych (brak danych o węglowodanach i tłuszczu) do weryfikacji statusu partial w #48 oraz alergenu selera w #49.',
-                'usda_fdc_id' => null,
-                'usda_source_name' => null,
+            'celery' => [
+                'name' => 'Seler naciowy ?wie?y',
+                'description' => '?wie?e ?odygi selera naciowego (USDA SR Legacy).',
+                'usda_fdc_id' => '169988',
+                'usda_source_name' => 'Celery, raw',
                 'aliases' => [
-                    ['name' => 'Wywar warzywny domowy', 'locale' => 'pl'],
+                    ['name' => 'Seler naciowy', 'locale' => 'pl'],
                 ],
-                'density_g_per_ml' => '1.000000',
+                'density_g_per_ml' => null,
                 'nutrition' => [
-                    'energy_kcal' => '12.0000',
-                    'protein_g' => '0.4000',
-                    'carbohydrates_g' => null,
-                    'fat_g' => null,
+                    'energy_kcal' => '14.0000',
+                    'protein_g' => '0.6900',
+                    'carbohydrates_g' => '2.9700',
+                    'fat_g' => '0.1700',
                 ],
                 'conversions' => [],
                 'dietary' => self::plainPlantDietary([

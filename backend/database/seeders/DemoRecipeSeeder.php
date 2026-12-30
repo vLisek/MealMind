@@ -21,6 +21,7 @@ use App\Models\RecipeImage;
 use App\Models\RecipeIngredient;
 use App\Models\Unit;
 use App\Models\User;
+use App\Services\Ingredients\DietaryClassificationConflict;
 use App\Services\Ingredients\IngredientDietaryPropertyWriter;
 use App\Services\Ingredients\IngredientNameNormalizer;
 use App\Services\Ingredients\Usda\UsdaCatalogWriter;
@@ -44,18 +45,22 @@ use Throwable;
  *
  * - Run explicitly: `php artisan db:seed --class=DemoRecipeSeeder`
  *   (never called from `DatabaseSeeder` and independent from `RecipesDataTestSeeder`).
- * - Allowed only in `local` and `testing` environments.
+ * - Allowed only in `local` and `testing` environments and refuses CLI `--env`
+ *   overrides so an operator cannot accidentally target staging/production.
  * - Requires `DEMO_SEED_PASSWORD` via `config('recipes.demo.seed_password')`.
- * - Creates two regular demo users without modifying existing accounts or granting admin.
- * - Matches USDA products by `(source = 'usda_fdc', external_id)` so it stays
- *   compatible with `php artisan ingredients:import-usda` in either execution order,
- *   never overwrites existing nutrition records, and never reactivates inactive products.
- * - Writes dietary assessments exclusively through `IngredientDietaryPropertyWriter`
- *   with explicit review provenance and conflict protection.
- * - Identifies demo recipes via `recipes.source_metadata` (`dataset` + `demo_key`),
- *   keeping `owner_type = user`, `source = manual`, `external_id = null`, and
- *   `source_recipe_id = null`. Re-running skips existing demo recipes so user edits
- *   (title, ingredients, visibility, image, etc.) are never overwritten.
+ * - Runs inside a single database transaction serialized by a PostgreSQL
+ *   advisory lock (`pg_advisory_xact_lock`) so concurrent invocations never
+ *   create duplicate recipes or image files and any failure leaves zero partial
+ *   state in the database or on disk.
+ * - Refuses to attach demo recipes to colliding pre-existing accounts (e.g. an
+ *   administrator or another user sharing a demo e-mail).
+ * - Matches USDA products by `(source = 'usda_fdc', external_id)` without
+ *   overwriting existing nutrition/density or reactivating inactive products,
+ *   and refuses to create new recipes referencing inactive catalog products.
+ * - Never mutates pre-existing manual products sharing the same normalized name.
+ * - Writes conservative dietary assessments through `IngredientDietaryPropertyWriter`
+ *   and preserves any pre-existing conflicting documented assessments without
+ *   leaving partial writes or blocking subsequent runs.
  */
 class DemoRecipeSeeder extends Seeder
 {
@@ -63,13 +68,15 @@ class DemoRecipeSeeder extends Seeder
 
     public const MAREK_EMAIL = 'demo.marek@mealmind.local';
 
+    private const ADVISORY_LOCK_KEY = 51000000051;
+
+    private const ANNA_NAME = 'Anna Demo';
+
+    private const MAREK_NAME = 'Marek Demo';
+
     public function run(): void
     {
-        if (! app()->environment(['local', 'testing'])) {
-            throw new RuntimeException(
-                'DemoRecipeSeeder may only run in the "local" or "testing" environment.'
-            );
-        }
+        $this->assertAllowedEnvironment();
 
         $password = config('recipes.demo.seed_password');
 
@@ -79,83 +86,159 @@ class DemoRecipeSeeder extends Seeder
             );
         }
 
-        $this->call([
-            UnitSeeder::class,
-            RecipeCategorySeeder::class,
-            DietaryPropertySeeder::class,
-        ]);
+        $imageService = app(RecipeImageService::class);
 
-        $units = $this->loadUnits();
-        $categories = $this->loadCategories();
-        $dietaryProperties = $this->loadDietaryProperties();
+        /** @var list<array{disk: string, path: string}> $writtenImages */
+        $writtenImages = [];
 
-        $ingredientDefinitions = DemoIngredientsData::definitions();
-        $recipeDefinitions = DemoRecipesData::definitions();
+        try {
+            $summary = DB::transaction(function () use ($password, $imageService, &$writtenImages): array {
+                // Serialize concurrent executions of DemoRecipeSeeder across processes.
+                DB::statement('SELECT pg_advisory_xact_lock(?)', [self::ADVISORY_LOCK_KEY]);
 
-        $this->assertPrerequisites($ingredientDefinitions, $recipeDefinitions, $units, $categories, $dietaryProperties);
+                $this->call([
+                    UnitSeeder::class,
+                    RecipeCategorySeeder::class,
+                    DietaryPropertySeeder::class,
+                ]);
 
-        $passwordHash = Hash::make($password);
-        $owners = [
-            'anna' => $this->ensureDemoUser(
-                name: 'Anna Demo',
-                email: self::ANNA_EMAIL,
-                passwordHash: $passwordHash,
-                profileAttributes: [
-                    'diet_type' => DietType::Vegetarian->value,
-                    'allergies' => ['peanuts'],
-                    'intolerances' => ['lactose'],
-                    'food_preferences' => ['Szybkie posiłki', 'Kuchnia śródziemnomorska'],
-                    'food_restrictions' => [],
-                    'nutrition_goal' => NutritionGoal::Maintain->value,
-                    'daily_calorie_target' => 2000,
-                    'protein_target_g' => '95.00',
-                    'carbohydrate_target_g' => '230.00',
-                    'fat_target_g' => '65.00',
-                ],
-            ),
-            'marek' => $this->ensureDemoUser(
-                name: 'Marek Demo',
-                email: self::MAREK_EMAIL,
-                passwordHash: $passwordHash,
-                profileAttributes: [
-                    'diet_type' => DietType::Pescatarian->value,
-                    'allergies' => ['gluten'],
-                    'intolerances' => [],
-                    'food_preferences' => ['Wysokobiałkowe'],
-                    'food_restrictions' => ['pork'],
-                    'nutrition_goal' => NutritionGoal::GainMuscle->value,
-                    'daily_calorie_target' => 2600,
-                    'protein_target_g' => '150.00',
-                    'carbohydrate_target_g' => '310.00',
-                    'fat_target_g' => '80.00',
-                ],
-            ),
-        ];
+                $units = $this->loadUnits();
+                $categories = $this->loadCategories();
+                $dietaryProperties = $this->loadDietaryProperties();
 
-        $ingredients = $this->seedIngredients($ingredientDefinitions, $units, $dietaryProperties);
+                $ingredientDefinitions = DemoIngredientsData::definitions();
+                $recipeDefinitions = DemoRecipesData::definitions();
 
-        $createdCount = 0;
-        $skippedCount = 0;
+                $this->assertPrerequisites($ingredientDefinitions, $recipeDefinitions, $units, $categories, $dietaryProperties);
 
-        foreach ($recipeDefinitions as $definition) {
-            $created = $this->seedRecipe(
-                definition: $definition,
-                owner: $owners[$definition['owner']],
-                category: $categories[$definition['category_slug']],
-                units: $units,
-                ingredients: $ingredients,
-            );
+                $existingDemoKeys = $this->loadExistingDemoKeys();
+                $pendingRecipes = array_values(array_filter(
+                    $recipeDefinitions,
+                    static fn (array $definition): bool => ! isset($existingDemoKeys[$definition['demo_key']]),
+                ));
 
-            if ($created) {
-                $createdCount++;
-            } else {
-                $skippedCount++;
+                $this->assertPendingIngredientsAreActive($pendingRecipes, $ingredientDefinitions);
+
+                $passwordHash = Hash::make($password);
+                $owners = [
+                    'anna' => $this->resolveOrCreateDemoUser(
+                        name: self::ANNA_NAME,
+                        email: self::ANNA_EMAIL,
+                        plainPassword: $password,
+                        passwordHash: $passwordHash,
+                        profileAttributes: [
+                            'diet_type' => DietType::Vegetarian->value,
+                            'allergies' => [],
+                            'intolerances' => [],
+                            'food_preferences' => ['Szybkie posiłki', 'Kuchnia śródziemnomorska'],
+                            'food_restrictions' => [],
+                            'nutrition_goal' => NutritionGoal::Maintain->value,
+                            'daily_calorie_target' => 2000,
+                            'protein_target_g' => '95.00',
+                            'carbohydrate_target_g' => '230.00',
+                            'fat_target_g' => '65.00',
+                        ],
+                    ),
+                    'marek' => $this->resolveOrCreateDemoUser(
+                        name: self::MAREK_NAME,
+                        email: self::MAREK_EMAIL,
+                        plainPassword: $password,
+                        passwordHash: $passwordHash,
+                        profileAttributes: [
+                            'diet_type' => DietType::Pescatarian->value,
+                            'allergies' => ['gluten'],
+                            'intolerances' => [],
+                            'food_preferences' => ['Wysokobiałkowe'],
+                            'food_restrictions' => ['pork'],
+                            'nutrition_goal' => NutritionGoal::GainMuscle->value,
+                            'daily_calorie_target' => 2600,
+                            'protein_target_g' => '150.00',
+                            'carbohydrate_target_g' => '310.00',
+                            'fat_target_g' => '80.00',
+                        ],
+                    ),
+                ];
+
+                $ingredients = $this->seedIngredients($ingredientDefinitions, $units, $dietaryProperties);
+
+                $createdCount = 0;
+                $skippedCount = count($recipeDefinitions) - count($pendingRecipes);
+
+                foreach ($pendingRecipes as $definition) {
+                    $this->createRecipe(
+                        definition: $definition,
+                        owner: $owners[$definition['owner']],
+                        category: $categories[$definition['category_slug']],
+                        units: $units,
+                        ingredients: $ingredients,
+                        imageService: $imageService,
+                        writtenImages: $writtenImages,
+                    );
+                    $createdCount++;
+                }
+
+                return ['created' => $createdCount, 'skipped' => $skippedCount];
+            });
+        } catch (Throwable $e) {
+            foreach ($writtenImages as $file) {
+                $imageService->deleteFileQuietly($file['disk'], $file['path']);
             }
+
+            throw $e;
         }
 
         $this->command?->info(
-            "DemoRecipeSeeder finished: {$createdCount} recipes created, {$skippedCount} existing skipped."
+            "DemoRecipeSeeder finished: {$summary['created']} recipes created, {$summary['skipped']} existing skipped."
         );
+    }
+
+    private function assertAllowedEnvironment(): void
+    {
+        $allowed = ['local', 'testing'];
+
+        // Refuse Artisan `--env` overrides, which can mask APP_ENV=production
+        // while keeping the production/staging database connection active.
+        $argv = $_SERVER['argv'] ?? [];
+
+        if (is_array($argv)) {
+            foreach ($argv as $arg) {
+                if (is_string($arg) && ($arg === '--env' || str_starts_with($arg, '--env='))) {
+                    throw new RuntimeException(
+                        'DemoRecipeSeeder refuses to run with a CLI --env override; configure APP_ENV=local or APP_ENV=testing directly.'
+                    );
+                }
+            }
+        }
+
+        if (! app()->environment($allowed)) {
+            throw new RuntimeException(
+                'DemoRecipeSeeder may only run in the "local" or "testing" environment.'
+            );
+        }
+
+        $configuredEnv = config('app.env');
+
+        if (! is_string($configuredEnv) || ! in_array($configuredEnv, $allowed, true)) {
+            throw new RuntimeException(
+                'DemoRecipeSeeder requires config("app.env") to be "local" or "testing".'
+            );
+        }
+
+        $processEnv = getenv('APP_ENV');
+
+        if ($processEnv !== false && ! in_array($processEnv, $allowed, true)) {
+            throw new RuntimeException(
+                'DemoRecipeSeeder requires the process APP_ENV to be "local" or "testing".'
+            );
+        }
+
+        $serverEnv = $_SERVER['APP_ENV'] ?? null;
+
+        if (is_string($serverEnv) && $serverEnv !== '' && ! in_array($serverEnv, $allowed, true)) {
+            throw new RuntimeException(
+                'DemoRecipeSeeder requires APP_ENV to be "local" or "testing".'
+            );
+        }
     }
 
     /**
@@ -233,36 +316,105 @@ class DemoRecipeSeeder extends Seeder
     }
 
     /**
+     * Ensures no pending demo recipe would attach an inactive catalog product.
+     * Existing already-seeded recipes are skipped and therefore unaffected by
+     * later catalog deactivations.
+     *
+     * @param  list<array<string, mixed>>  $pendingRecipes
+     * @param  array<string, array<string, mixed>>  $ingredientDefinitions
+     */
+    private function assertPendingIngredientsAreActive(array $pendingRecipes, array $ingredientDefinitions): void
+    {
+        if ($pendingRecipes === []) {
+            return;
+        }
+
+        $requiredByKey = [];
+
+        foreach ($pendingRecipes as $recipe) {
+            foreach ($recipe['ingredients'] as $item) {
+                $requiredByKey[$item['ingredient']][] = $recipe['demo_key'];
+            }
+        }
+
+        foreach ($requiredByKey as $ingredientKey => $demoKeys) {
+            $definition = $ingredientDefinitions[$ingredientKey];
+            $fdcId = $definition['usda_fdc_id'];
+
+            if ($fdcId === null) {
+                continue;
+            }
+
+            $existingSource = IngredientSource::query()
+                ->where('source', UsdaCatalogWriter::SOURCE)
+                ->where('external_id', $fdcId)
+                ->first();
+
+            if ($existingSource === null) {
+                continue;
+            }
+
+            $ingredient = Ingredient::query()->findOrFail($existingSource->ingredient_id);
+
+            if (! $ingredient->is_active) {
+                $recipesList = implode(', ', array_unique($demoKeys));
+
+                throw new RuntimeException(
+                    "Cannot create demo recipe(s) [{$recipesList}] because USDA catalog ingredient [{$ingredient->name}] (FDC {$fdcId}, ID {$ingredient->id}) is inactive."
+                );
+            }
+        }
+    }
+
+    /**
      * @param  array<string, mixed>  $profileAttributes
      */
-    private function ensureDemoUser(
+    private function resolveOrCreateDemoUser(
         string $name,
         string $email,
+        string $plainPassword,
         string $passwordHash,
         array $profileAttributes,
     ): User {
-        return DB::transaction(function () use ($name, $email, $passwordHash, $profileAttributes): User {
-            $existing = User::query()->where('email', $email)->first();
+        $existing = User::query()->where('email', $email)->first();
 
-            if ($existing !== null) {
-                $this->command?->warn("Skipped existing demo account: {$email}");
-
-                return $existing;
+        if ($existing !== null) {
+            if ($existing->role !== UserRole::User) {
+                throw new RuntimeException(
+                    "Refusing to attach demo recipes to non-standard existing account [{$email}] (role: {$existing->role->value})."
+                );
             }
 
-            $user = new User(['name' => $name, 'email' => $email]);
-            $user->forceFill([
-                'password' => $passwordHash,
-                'role' => UserRole::User,
-                'email_verified_at' => now(),
-            ])->save();
+            $ownsDemoRecipes = Recipe::query()
+                ->where('user_id', $existing->id)
+                ->where('source_metadata->dataset', DemoRecipesData::DATASET_ID)
+                ->exists();
 
-            $user->profile()->create($profileAttributes);
+            $matchesDemoCredentials = $existing->name === $name && Hash::check($plainPassword, $existing->password);
 
-            $this->command?->info("Created demo user account: {$email}");
+            if (! $ownsDemoRecipes && ! $matchesDemoCredentials) {
+                throw new RuntimeException(
+                    "Refusing to attach demo recipes to colliding pre-existing account [{$email}]."
+                );
+            }
 
-            return $user;
-        });
+            $this->command?->info("Reusing existing demo account: {$email}");
+
+            return $existing;
+        }
+
+        $user = new User(['name' => $name, 'email' => $email]);
+        $user->forceFill([
+            'password' => $passwordHash,
+            'role' => UserRole::User,
+            'email_verified_at' => now(),
+        ])->save();
+
+        $user->profile()->create($profileAttributes);
+
+        $this->command?->info("Created demo user account: {$email}");
+
+        return $user;
     }
 
     /**
@@ -279,26 +431,30 @@ class DemoRecipeSeeder extends Seeder
         $resolved = [];
 
         foreach ($definitions as $key => $definition) {
-            $ingredient = DB::transaction(function () use ($definition, $units, $normalizer): Ingredient {
-                $ingredient = $this->findOrCreateIngredient($definition, $normalizer);
+            [$ingredient, $created] = $this->findOrCreateIngredient($definition, $normalizer);
 
+            if ($definition['usda_fdc_id'] !== null || $created) {
                 $this->ensureAliases($ingredient, $definition, $normalizer);
                 $this->ensureDensityIfMissing($ingredient, $definition['density_g_per_ml']);
                 $this->ensureUnitConversions($ingredient, $definition['conversions'], $units);
-
-                return $ingredient;
-            });
+            }
 
             $notesMap = $definition['dietary_notes'] ?? [];
 
             foreach ($definition['dietary'] as $propertyKey => $statusValue) {
-                $dietaryWriter->write(
-                    ingredientId: $ingredient->id,
-                    propertyId: $dietaryProperties[$propertyKey]->id,
-                    status: DietaryPropertyStatus::from($statusValue),
-                    source: DemoIngredientsData::DIETARY_REVIEW_SOURCE,
-                    notes: $notesMap[$propertyKey] ?? null,
-                );
+                try {
+                    $dietaryWriter->write(
+                        ingredientId: $ingredient->id,
+                        propertyId: $dietaryProperties[$propertyKey]->id,
+                        status: DietaryPropertyStatus::from($statusValue),
+                        source: DemoIngredientsData::DIETARY_REVIEW_SOURCE,
+                        notes: $notesMap[$propertyKey] ?? null,
+                    );
+                } catch (DietaryClassificationConflict $conflict) {
+                    $this->command?->warn(
+                        "Preserved existing documented dietary assessment for [{$ingredient->name}] ({$propertyKey}: {$conflict->existingStatus->value}, source: {$conflict->existingSource})."
+                    );
+                }
             }
 
             $resolved[$key] = $ingredient;
@@ -309,8 +465,9 @@ class DemoRecipeSeeder extends Seeder
 
     /**
      * @param  array<string, mixed>  $definition
+     * @return array{0: Ingredient, 1: bool}
      */
-    private function findOrCreateIngredient(array $definition, IngredientNameNormalizer $normalizer): Ingredient
+    private function findOrCreateIngredient(array $definition, IngredientNameNormalizer $normalizer): array
     {
         $fdcId = $definition['usda_fdc_id'];
 
@@ -321,7 +478,7 @@ class DemoRecipeSeeder extends Seeder
                 ->first();
 
             if ($existingSource !== null) {
-                return Ingredient::query()->findOrFail($existingSource->ingredient_id);
+                return [Ingredient::query()->findOrFail($existingSource->ingredient_id), false];
             }
 
             $ingredient = Ingredient::query()->create([
@@ -350,18 +507,25 @@ class DemoRecipeSeeder extends Seeder
                 $nutrition->save();
             }
 
-            return $ingredient;
+            return [$ingredient, true];
         }
 
+        // Manual demo products never attach to or mutate pre-existing manual
+        // catalog entries that happen to share the same normalized name.
+        // Only reuse an active manual product already linked to this demo dataset.
         $normalizedName = $normalizer->normalize($definition['name']);
-        $existing = Ingredient::query()
+        $existingDemoManual = Ingredient::query()
             ->where('normalized_name', $normalizedName)
+            ->where('is_active', true)
             ->whereDoesntHave('sources')
+            ->whereHas('recipeIngredients.recipe', static function ($query): void {
+                $query->where('source_metadata->dataset', DemoRecipesData::DATASET_ID);
+            })
             ->orderBy('id')
             ->first();
 
-        if ($existing !== null) {
-            return $existing;
+        if ($existingDemoManual !== null) {
+            return [$existingDemoManual, false];
         }
 
         $ingredient = Ingredient::query()->create([
@@ -380,7 +544,7 @@ class DemoRecipeSeeder extends Seeder
             $nutrition->save();
         }
 
-        return $ingredient;
+        return [$ingredient, true];
     }
 
     /**
@@ -469,135 +633,107 @@ class DemoRecipeSeeder extends Seeder
      * @param  array<string, mixed>  $definition
      * @param  array<string, Unit>  $units
      * @param  array<string, Ingredient>  $ingredients
+     * @param  list<array{disk: string, path: string}>  $writtenImages
      */
-    private function seedRecipe(
+    private function createRecipe(
         array $definition,
         User $owner,
         RecipeCategory $category,
         array $units,
         array $ingredients,
-    ): bool {
-        $demoKey = $definition['demo_key'];
-
-        $existing = Recipe::query()
-            ->where('source_metadata->dataset', DemoRecipesData::DATASET_ID)
-            ->where('source_metadata->demo_key', $demoKey)
-            ->exists();
-
-        if ($existing) {
-            return false;
-        }
-
+        RecipeImageService $imageService,
+        array &$writtenImages,
+    ): void {
         $normalizer = app(RecipeIngredientNormalizer::class);
         $tagResolver = app(RecipeTagResolver::class);
         $imageInspector = app(RecipeImageInspector::class);
-        $imageService = app(RecipeImageService::class);
 
         $storedImage = null;
 
         if ($definition['image'] !== null) {
-            $storedImage = $this->storeDemoImage($definition['image'], $imageInspector);
+            $storedImage = $this->storeDemoImage($definition['image'], $imageInspector, $imageService);
+            $writtenImages[] = ['disk' => $storedImage['disk'], 'path' => $storedImage['path']];
         }
 
-        try {
-            DB::transaction(function () use (
-                $definition,
-                $owner,
-                $category,
-                $units,
-                $ingredients,
-                $normalizer,
-                $tagResolver,
-                $storedImage,
-            ): void {
-                $recipe = new Recipe([
-                    'title' => $definition['title'],
-                    'description' => $definition['description'],
-                    'preparation_time_minutes' => $definition['preparation_time_minutes'],
-                    'servings' => $definition['servings'],
-                    'category_id' => $category->id,
-                    'visibility' => RecipeVisibility::from($definition['visibility']),
-                    'source_metadata' => [
-                        'dataset' => DemoRecipesData::DATASET_ID,
-                        'demo_key' => $definition['demo_key'],
-                    ],
-                ]);
-                $recipe->user_id = $owner->id;
-                $recipe->owner_type = RecipeOwnerType::User;
-                $recipe->source = RecipeSource::Manual;
-                $recipe->external_id = null;
-                $recipe->source_recipe_id = null;
-                $recipe->save();
+        $recipe = new Recipe([
+            'title' => $definition['title'],
+            'description' => $definition['description'],
+            'preparation_time_minutes' => $definition['preparation_time_minutes'],
+            'servings' => $definition['servings'],
+            'category_id' => $category->id,
+            'visibility' => RecipeVisibility::from($definition['visibility']),
+            'source_metadata' => [
+                'dataset' => DemoRecipesData::DATASET_ID,
+                'demo_key' => $definition['demo_key'],
+            ],
+        ]);
+        $recipe->user_id = $owner->id;
+        $recipe->owner_type = RecipeOwnerType::User;
+        $recipe->source = RecipeSource::Manual;
+        $recipe->external_id = null;
+        $recipe->source_recipe_id = null;
+        $recipe->save();
 
-                foreach ($definition['ingredients'] as $index => $item) {
-                    $ingredientModel = $ingredients[$item['ingredient']];
-                    $unitModel = $units[$item['unit']];
+        foreach ($definition['ingredients'] as $index => $item) {
+            $ingredientModel = $ingredients[$item['ingredient']];
+            $unitModel = $units[$item['unit']];
 
-                    $recipeIngredient = new RecipeIngredient([
-                        'ingredient_id' => $ingredientModel->id,
-                        'unit_id' => $unitModel->id,
-                        'quantity' => $item['quantity'],
-                        'source_ingredient_name' => null,
-                        'source_quantity_text' => null,
-                        'notes' => $item['notes'] ?? null,
-                        'position' => $index + 1,
-                    ]);
-                    $recipeIngredient->recipe_id = $recipe->id;
-                    $normalizer->apply($recipeIngredient);
-                    $recipeIngredient->save();
-                }
+            $recipeIngredient = new RecipeIngredient([
+                'ingredient_id' => $ingredientModel->id,
+                'unit_id' => $unitModel->id,
+                'quantity' => $item['quantity'],
+                'source_ingredient_name' => null,
+                'source_quantity_text' => null,
+                'notes' => $item['notes'] ?? null,
+                'position' => $index + 1,
+            ]);
+            $recipeIngredient->recipe_id = $recipe->id;
+            $normalizer->apply($recipeIngredient);
+            $recipeIngredient->save();
+        }
 
-                foreach ($definition['steps'] as $index => $instruction) {
-                    $recipe->steps()->create([
-                        'position' => $index + 1,
-                        'instruction' => $instruction,
-                    ]);
-                }
+        foreach ($definition['steps'] as $index => $instruction) {
+            $recipe->steps()->create([
+                'position' => $index + 1,
+                'instruction' => $instruction,
+            ]);
+        }
 
-                $tags = [];
+        $tags = [];
 
-                foreach ($definition['tags'] as $label) {
-                    $slug = $tagResolver->toSlug($label);
+        foreach ($definition['tags'] as $label) {
+            $slug = $tagResolver->toSlug($label);
 
-                    if ($slug !== '') {
-                        $tags[] = ['name' => $label, 'slug' => $slug];
-                    }
-                }
-
-                if ($tags !== []) {
-                    $recipe->tags()->sync($tagResolver->resolveIds($tags));
-                }
-
-                if ($storedImage !== null) {
-                    $image = new RecipeImage([
-                        'disk' => $storedImage['disk'],
-                        'path' => $storedImage['path'],
-                        'mime_type' => $storedImage['mime_type'],
-                        'size_bytes' => $storedImage['size_bytes'],
-                        'width' => $storedImage['width'],
-                        'height' => $storedImage['height'],
-                        'source_url' => null,
-                        'license' => DemoRecipesData::IMAGE_LICENSE,
-                        'attribution' => DemoRecipesData::IMAGE_ATTRIBUTION,
-                    ]);
-                    $image->recipe_id = $recipe->id;
-                    $image->save();
-                }
-            });
-        } catch (Throwable $e) {
-            if ($storedImage !== null) {
-                $imageService->deleteFileQuietly($storedImage['disk'], $storedImage['path']);
+            if ($slug !== '') {
+                $tags[] = ['name' => $label, 'slug' => $slug];
             }
-
-            throw $e;
         }
 
-        return true;
+        if ($tags !== []) {
+            $recipe->tags()->sync($tagResolver->resolveIds($tags));
+        }
+
+        if ($storedImage !== null) {
+            $image = new RecipeImage([
+                'disk' => $storedImage['disk'],
+                'path' => $storedImage['path'],
+                'mime_type' => $storedImage['mime_type'],
+                'size_bytes' => $storedImage['size_bytes'],
+                'width' => $storedImage['width'],
+                'height' => $storedImage['height'],
+                'source_url' => null,
+                'license' => DemoRecipesData::IMAGE_LICENSE,
+                'attribution' => DemoRecipesData::IMAGE_ATTRIBUTION,
+            ]);
+            $image->recipe_id = $recipe->id;
+            $image->save();
+        }
     }
 
     /**
      * Validates a local demo asset with `RecipeImageInspector` and copies it
      * onto the configured `recipe_images` disk under a fresh UUID path.
+     * Any write failure cleans up a potentially partial target file before rethrowing.
      *
      * @return array{
      *     disk: string,
@@ -608,8 +744,11 @@ class DemoRecipeSeeder extends Seeder
      *     height: int
      * }
      */
-    private function storeDemoImage(string $filename, RecipeImageInspector $inspector): array
-    {
+    private function storeDemoImage(
+        string $filename,
+        RecipeImageInspector $inspector,
+        RecipeImageService $imageService,
+    ): array {
         $assetPath = $this->assetPath($filename);
         $uploaded = new UploadedFile($assetPath, $filename, null, null, true);
         $result = $inspector->inspect($uploaded);
@@ -637,6 +776,10 @@ class DemoRecipeSeeder extends Seeder
             if ($written === false) {
                 throw new RuntimeException("Unable to write demo image [{$filename}] to disk [{$diskName}].");
             }
+        } catch (Throwable $e) {
+            $imageService->deleteFileQuietly($diskName, $targetPath);
+
+            throw $e;
         } finally {
             fclose($stream);
         }
@@ -649,6 +792,21 @@ class DemoRecipeSeeder extends Seeder
             'width' => $meta->width,
             'height' => $meta->height,
         ];
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    private function loadExistingDemoKeys(): array
+    {
+        return Recipe::query()
+            ->where('source_metadata->dataset', DemoRecipesData::DATASET_ID)
+            ->pluck('source_metadata')
+            ->map(static fn (mixed $meta): ?string => is_array($meta) && is_string($meta['demo_key'] ?? null) ? $meta['demo_key'] : null)
+            ->filter()
+            ->flip()
+            ->map(static fn (): bool => true)
+            ->all();
     }
 
     private function assetPath(string $filename): string
