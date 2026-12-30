@@ -32,10 +32,11 @@ use OpenApi\Spec as OA;
     path: '/recipe-categories',
     operationId: 'listRecipeCategories',
     summary: 'Słownik kategorii przepisów',
-    description: 'Zwraca współdzielony słownik kategorii przepisów uporządkowany alfabetycznie. Limit: 60 żądań na minutę (authenticated-api).',
+    description: 'Zwraca współdzielony słownik kategorii przepisów uporządkowany alfabetycznie. Dostępny dla gości i zalogowanych użytkowników; niepoprawny token Bearer zwraca HTTP 401. Limit: 60 żądań na minutę (public-catalog).',
     tags: ['Dictionaries'],
     security: [
         new OA\Security\Requirement(scheme: 'bearerAuth'),
+        new OA\Security\Requirement,
     ],
     responses: [
         new OA\Response(
@@ -52,7 +53,7 @@ use OpenApi\Spec as OA;
     path: '/recipe-tags',
     operationId: 'listRecipeTags',
     summary: 'Wyszukiwanie współdzielonych tagów przepisów',
-    description: 'Zwraca istniejące tagi przepisów pasujące do zapytania q. Limit: 60 żądań na minutę (authenticated-api).',
+    description: 'Zwraca istniejące tagi przepisów pasujące do zapytania q (słownik używany w formularzu książki kucharskiej). Limit: 60 żądań na minutę (authenticated-api).',
     tags: ['Dictionaries'],
     security: [
         new OA\Security\Requirement(scheme: 'bearerAuth'),
@@ -66,6 +67,67 @@ use OpenApi\Spec as OA;
             response: 200,
             description: 'Lista pasujących tagów.',
             content: new OA\Schema(ref: '#/components/schemas/RecipeTagListResponse')
+        ),
+        new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
+        new OA\Response(response: 422, ref: '#/components/responses/UnprocessableEntity'),
+        new OA\Response(response: 429, ref: '#/components/responses/TooManyRequests'),
+        new OA\Response(response: 500, ref: '#/components/responses/InternalServerError'),
+    ]
+)]
+#[OA\Operation\Get(
+    path: '/recipes/public/tags',
+    operationId: 'listPublicRecipeTags',
+    summary: 'Wyszukiwanie tagów przypisanych do publicznych przepisów',
+    description: 'Zwraca wyłącznie tagi przypisane do co najmniej jednego publicznie widocznego przepisu. Dostępny dla gości i zalogowanych użytkowników; niepoprawny token Bearer zwraca HTTP 401. Limit: 60 żądań na minutę (public-catalog).',
+    tags: ['Dictionaries'],
+    security: [
+        new OA\Security\Requirement(scheme: 'bearerAuth'),
+        new OA\Security\Requirement,
+    ],
+    parameters: [
+        new OA\Parameter(ref: '#/components/parameters/RecipeTagQuery'),
+        new OA\Parameter(ref: '#/components/parameters/RecipeTagLimit'),
+    ],
+    responses: [
+        new OA\Response(
+            response: 200,
+            description: 'Lista pasujących publicznych tagów.',
+            headers: [new OA\Header(header: 'Cache-Control', ref: '#/components/headers/CacheControlNoStore')],
+            content: new OA\Schema(ref: '#/components/schemas/RecipeTagListResponse')
+        ),
+        new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
+        new OA\Response(response: 422, ref: '#/components/responses/UnprocessableEntity'),
+        new OA\Response(response: 429, ref: '#/components/responses/TooManyRequests'),
+        new OA\Response(response: 500, ref: '#/components/responses/InternalServerError'),
+    ]
+)]
+#[OA\Operation\Get(
+    path: '/recipes/public',
+    operationId: 'listPublicRecipes',
+    summary: 'Publiczny katalog przepisów',
+    description: 'Zwraca publicznie dostępne przepisy (użytkowników i systemowe) z wyszukiwaniem po tytule i tagach, filtrowaniem według kategorii, tagu, czasu przygotowania i potwierdzonej diety (status present według reguł #49), deterministycznym sortowaniem i paginacją po stronie backendu. Dostępny dla gości i zalogowanych użytkowników; niepoprawny token Bearer zwraca HTTP 401. Limit: 60 żądań na minutę (public-catalog).',
+    tags: ['Recipes'],
+    security: [
+        new OA\Security\Requirement(scheme: 'bearerAuth'),
+        new OA\Security\Requirement,
+    ],
+    parameters: [
+        new OA\Parameter(ref: '#/components/parameters/RecipeQuery'),
+        new OA\Parameter(ref: '#/components/parameters/RecipeCategoryFilter'),
+        new OA\Parameter(ref: '#/components/parameters/RecipeTagFilter'),
+        new OA\Parameter(ref: '#/components/parameters/RecipeMaxPrepTimeFilter'),
+        new OA\Parameter(ref: '#/components/parameters/PublicRecipeDietFilter'),
+        new OA\Parameter(ref: '#/components/parameters/PublicRecipeSort'),
+        new OA\Parameter(ref: '#/components/parameters/RecipeDirection'),
+        new OA\Parameter(ref: '#/components/parameters/RecipePage'),
+        new OA\Parameter(ref: '#/components/parameters/RecipePerPage'),
+    ],
+    responses: [
+        new OA\Response(
+            response: 200,
+            description: 'Strona publicznych przepisów.',
+            headers: [new OA\Header(header: 'Cache-Control', ref: '#/components/headers/CacheControlNoStore')],
+            content: new OA\Schema(ref: '#/components/schemas/RecipeListResponse')
         ),
         new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
         new OA\Response(response: 422, ref: '#/components/responses/UnprocessableEntity'),
@@ -135,10 +197,11 @@ use OpenApi\Spec as OA;
     path: '/recipes/{recipe}',
     operationId: 'getRecipe',
     summary: 'Szczegóły przepisu',
-    description: 'Zwraca pełne dane przepisu (własnego lub publicznego). Cudzy przepis prywatny zwraca HTTP 404. Limit: 60 żądań na minutę (authenticated-api).',
+    description: 'Zwraca pełne dane publicznego przepisu (także dla gości) albo własnego przepisu prywatnego. Cudzy lub niedostępny przepis prywatny zwraca HTTP 404. Niepoprawny token Bearer zwraca HTTP 401. Limit: 60 żądań na minutę (public-catalog).',
     tags: ['Recipes'],
     security: [
         new OA\Security\Requirement(scheme: 'bearerAuth'),
+        new OA\Security\Requirement,
     ],
     parameters: [
         new OA\Parameter(ref: '#/components/parameters/RecipeId'),
@@ -147,6 +210,7 @@ use OpenApi\Spec as OA;
         new OA\Response(
             response: 200,
             description: 'Szczegóły przepisu.',
+            headers: [new OA\Header(header: 'Cache-Control', ref: '#/components/headers/CacheControlNoStore')],
             content: new OA\Schema(ref: '#/components/schemas/RecipeDetailResponse')
         ),
         new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
@@ -215,10 +279,11 @@ use OpenApi\Spec as OA;
     path: '/recipes/{recipe}/scaled',
     operationId: 'getScaledRecipe',
     summary: 'Skalowanie ilości składników przepisu',
-    description: 'Zwraca proporcjonalnie przeskalowane ilości składników dla docelowej liczby porcji (1–100) z użyciem RecipeScaler (#46) bez modyfikowania zapisanego przepisu. Limit: 60 żądań na minutę (authenticated-api).',
+    description: 'Zwraca proporcjonalnie przeskalowane ilości składników dla docelowej liczby porcji (1–100) z użyciem RecipeScaler (#46) bez modyfikowania zapisanego przepisu. Dostępny dla gości dla przepisów publicznych oraz dla właściciela przepisu prywatnego (w przeciwnym razie HTTP 404). Niepoprawny token Bearer zwraca HTTP 401. Limit: 60 żądań na minutę (public-catalog).',
     tags: ['Recipes'],
     security: [
         new OA\Security\Requirement(scheme: 'bearerAuth'),
+        new OA\Security\Requirement,
     ],
     parameters: [
         new OA\Parameter(ref: '#/components/parameters/RecipeId'),
@@ -228,6 +293,7 @@ use OpenApi\Spec as OA;
         new OA\Response(
             response: 200,
             description: 'Przeskalowane ilości składników.',
+            headers: [new OA\Header(header: 'Cache-Control', ref: '#/components/headers/CacheControlNoStore')],
             content: new OA\Schema(ref: '#/components/schemas/ScaledRecipeResponse')
         ),
         new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
@@ -241,10 +307,11 @@ use OpenApi\Spec as OA;
     path: '/recipes/{recipe}/nutrition',
     operationId: 'getRecipeNutrition',
     summary: 'Wartości odżywcze przepisu',
-    description: 'Oblicza wartości dla całego przepisu, jednej porcji i docelowej liczby porcji. Braki danych są opisane w odpowiedzi 200. Limit: 60 żądań na minutę (authenticated-api).',
+    description: 'Oblicza wartości dla całego przepisu, jednej porcji i docelowej liczby porcji. Braki danych są opisane w odpowiedzi 200. Dostępny dla gości dla przepisów publicznych oraz dla właściciela przepisu prywatnego (w przeciwnym razie HTTP 404). Niepoprawny token Bearer zwraca HTTP 401. Limit: 60 żądań na minutę (public-catalog).',
     tags: ['Recipes'],
     security: [
         new OA\Security\Requirement(scheme: 'bearerAuth'),
+        new OA\Security\Requirement,
     ],
     parameters: [
         new OA\Parameter(ref: '#/components/parameters/RecipeId'),
@@ -254,6 +321,7 @@ use OpenApi\Spec as OA;
         new OA\Response(
             response: 200,
             description: 'Obliczone wartości odżywcze wraz z informacją o ich kompletności.',
+            headers: [new OA\Header(header: 'Cache-Control', ref: '#/components/headers/CacheControlNoStore')],
             content: new OA\Schema(ref: '#/components/schemas/RecipeNutritionResponse')
         ),
         new OA\Response(response: 401, ref: '#/components/responses/Unauthorized'),
@@ -267,9 +335,12 @@ use OpenApi\Spec as OA;
     path: '/recipes/{recipe}/dietary-classification',
     operationId: 'getRecipeDietaryClassification',
     summary: 'Klasyfikacja dietetyczna przepisu',
-    description: 'Zwraca ogólną klasyfikację przepisu dostępnego zgodnie z jego widocznością. Limit: 60 żądań na minutę (authenticated-api).',
+    description: 'Zwraca ogólną klasyfikację przepisu dostępnego zgodnie z jego widocznością (także dla gości dla przepisów publicznych; cudzy prywatny zwraca HTTP 404). Niepoprawny token Bearer zwraca HTTP 401. Limit: 60 żądań na minutę (public-catalog).',
     tags: ['Recipes'],
-    security: [new OA\Security\Requirement(scheme: 'bearerAuth')],
+    security: [
+        new OA\Security\Requirement(scheme: 'bearerAuth'),
+        new OA\Security\Requirement,
+    ],
     parameters: [new OA\Parameter(ref: '#/components/parameters/RecipeId')],
     responses: [
         new OA\Response(

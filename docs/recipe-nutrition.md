@@ -34,11 +34,12 @@ razem 6 g białka, przepis na cztery porcje ma `"30.0000"` g białka łącznie,
 
 ## Kontrakt API
 
-`GET /api/recipes/{recipe}/nutrition?servings=6` wymaga Bearer JWT i używa
-tej samej polityki odczytu co `/scaled`. Zalogowany użytkownik ma dostęp do
-swoich i publicznych przepisów, w tym systemowych. Cudzy prywatny przepis
-zwraca `404` także administratorowi. Niepoprawne `servings` lub nieznane
-parametry zwracają `422 validation_failed`.
+`GET /api/recipes/{recipe}/nutrition?servings=6` używa opcjonalnego uwierzytelnienia
+Bearer JWT (`AuthenticateJwtOptional`) oraz tej samej polityki odczytu co `/scaled`.
+Przepisy publiczne (w tym systemowe) są dostępne także bez tokenu, natomiast przepis
+prywatny wymaga uwierzytelnionego właściciela. Cudzy prywatny przepis zwraca `404`
+również gościowi i administratorowi. Przesłanie niepoprawnego tokenu Bearer zawsze
+zwraca `401`. Niepoprawne `servings` lub nieznane parametry zwracają `422 validation_failed`.
 
 `servings` jest opcjonalną liczbą całkowitą z zakresu 1–100. Domyślna
 wartość to bazowa liczba porcji. Przy nieznanej bazowej liczbie porcji

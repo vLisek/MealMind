@@ -45,6 +45,7 @@ backend/
 │       │   ├── IngredientEndpoints.php
 │       │   ├── PasswordResetEndpoints.php
 │       │   ├── ProfileEndpoints.php
+│       │   ├── RecipeEndpoints.php
 │       │   ├── SystemEndpoints.php
 │       │   ├── TaskEndpoints.php
 │       │   └── TwoFactorEndpoints.php
@@ -52,17 +53,20 @@ backend/
 │       │   └── CommonHeaders.php
 │       ├── Parameters/
 │       │   ├── AuthParameters.php
-│       │   └── IngredientParameters.php
+│       │   ├── IngredientParameters.php
+│       │   └── RecipeParameters.php
 │       ├── Responses/
 │       │   ├── CommonResponses.php
 │       │   ├── IngredientResponses.php
 │       │   └── TwoFactorResponses.php
 │       └── Schemas/
 │           ├── AuthSchemas.php
+│           ├── DietarySchemas.php
 │           ├── ErrorSchemas.php
 │           ├── IngredientSchemas.php
 │           ├── PasswordResetSchemas.php
 │           ├── ProfileSchemas.php
+│           ├── RecipeSchemas.php
 │           ├── TaskSchemas.php
 │           └── TwoFactorSchemas.php
 ├── config/
@@ -201,10 +205,11 @@ zasad kontroli dostępu.
 
 ## Zakres dokumentacji
 
-Dokumentacja obejmuje 40 operacji API: 18 z M01 i M02 (16 z #27 oraz
+Dokumentacja obejmuje 42 operacje API: 18 z M01 i M02 (16 z #27 oraz
 2 operacje profilu z #30), 7 operacji katalogu produktów z #45,
-12 operacji słowników, książki kucharskiej, skalowania i zdjęć z #47
-oraz odczyt wartości odżywczych przepisu z #48 i dwie operacje dietetyczne z #49.
+12 operacji słowników, książki kucharskiej, skalowania i zdjęć z #47,
+odczyt wartości odżywczych przepisu z #48, 2 operacje dietetyczne z #49
+oraz 2 operacje publicznego katalogu przepisów z #50.
 
 | Metoda | Endpoint | Uwierzytelnianie |
 | --- | --- | --- |
@@ -234,16 +239,18 @@ oraz odczyt wartości odżywczych przepisu z #48 i dwie operacje dietetyczne z #
 | PATCH | `/admin/ingredients/{ingredient}` | Bearer JWT, administrator |
 | DELETE | `/admin/ingredients/{ingredient}` | Bearer JWT, administrator |
 | GET | `/units` | Bearer JWT |
-| GET | `/recipe-categories` | Bearer JWT |
+| GET | `/recipe-categories` | Publiczny lub opcjonalny Bearer JWT |
 | GET | `/recipe-tags` | Bearer JWT |
+| GET | `/recipes/public` | Publiczny lub opcjonalny Bearer JWT |
+| GET | `/recipes/public/tags` | Publiczny lub opcjonalny Bearer JWT |
 | GET | `/recipes` | Bearer JWT |
 | POST | `/recipes` | Bearer JWT |
-| GET | `/recipes/{recipe}` | Bearer JWT, właściciel lub publiczny |
+| GET | `/recipes/{recipe}` | Publiczny lub Bearer JWT (prywatny: właściciel) |
 | PATCH | `/recipes/{recipe}` | Bearer JWT, właściciel zasobu |
 | DELETE | `/recipes/{recipe}` | Bearer JWT, właściciel zasobu |
-| GET | `/recipes/{recipe}/scaled` | Bearer JWT, właściciel lub publiczny |
-| GET | `/recipes/{recipe}/nutrition` | Bearer JWT, właściciel lub publiczny |
-| GET | `/recipes/{recipe}/dietary-classification` | Bearer JWT, właściciel lub publiczny |
+| GET | `/recipes/{recipe}/scaled` | Publiczny lub Bearer JWT (prywatny: właściciel) |
+| GET | `/recipes/{recipe}/nutrition` | Publiczny lub Bearer JWT (prywatny: właściciel) |
+| GET | `/recipes/{recipe}/dietary-classification` | Publiczny lub Bearer JWT (prywatny: właściciel) |
 | GET | `/recipes/{recipe}/compatibility` | Bearer JWT, właściciel lub publiczny, profil z JWT |
 | GET | `/recipes/{recipe}/image` | Publiczny lub Bearer JWT (prywatny: właściciel) |
 | POST | `/recipes/{recipe}/image` | Bearer JWT, właściciel zasobu |

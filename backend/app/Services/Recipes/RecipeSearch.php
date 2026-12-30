@@ -6,13 +6,18 @@ use App\Enums\RecipeOwnerType;
 use App\Enums\RecipeVisibility;
 use App\Models\Recipe;
 use App\Models\User;
+use App\Services\Dietary\PublicRecipeDietaryFilter;
 use App\Services\Ingredients\IngredientNameNormalizer;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Filtered, sorted and paginated listing of a user's own cookbook recipes.
- * Every filter and sort runs in SQL before pagination.
+ * Filtered, sorted and paginated recipe listings for both the authenticated
+ * user's cookbook (#47) and the public recipe catalog (#50).
+ *
+ * Every filter and sort executes in SQL before pagination with a deterministic
+ * `id` tie-breaker, inside a single read-only MVCC snapshot so pagination
+ * totals, page items, and eager-loaded relations never mix versions.
  */
 final class RecipeSearch
 {
@@ -20,10 +25,18 @@ final class RecipeSearch
 
     public const SORTS = ['created_at', 'updated_at', 'title', 'preparation_time_minutes'];
 
+    /**
+     * Public catalog sort fields (#50). Extend this list and `applySort()` when
+     * aggregated recipe ratings are introduced in #53.
+     */
+    public const PUBLIC_SORTS = ['created_at', 'title', 'preparation_time_minutes'];
+
     public const DIRECTIONS = ['asc', 'desc'];
 
     public function __construct(
         private readonly IngredientNameNormalizer $normalizer,
+        private readonly PublicRecipeDietaryFilter $dietaryFilter,
+        private readonly ReadSnapshot $snapshot,
     ) {}
 
     /**
@@ -32,12 +45,56 @@ final class RecipeSearch
      */
     public function paginateForOwner(User $owner, array $filters): LengthAwarePaginator
     {
-        $query = Recipe::query()
-            ->where('owner_type', RecipeOwnerType::User->value)
-            ->where('user_id', $owner->id)
+        return $this->snapshot->run(function () use ($owner, $filters): LengthAwarePaginator {
+            $query = $this->baseQuery()
+                ->where('owner_type', RecipeOwnerType::User->value)
+                ->where('user_id', $owner->id);
+
+            if (isset($filters['visibility'])) {
+                $query->where('visibility', RecipeVisibility::from((string) $filters['visibility'])->value);
+            }
+
+            return $this->applyCommonFiltersAndPaginate($query, $filters);
+        });
+    }
+
+    /**
+     * Paginates publicly visible recipes (both user-shared and system catalog).
+     *
+     * @param  array<string, mixed>  $filters  validated query parameters
+     * @return LengthAwarePaginator<int, Recipe>
+     */
+    public function paginateForPublic(array $filters): LengthAwarePaginator
+    {
+        return $this->snapshot->run(function () use ($filters): LengthAwarePaginator {
+            $query = $this->baseQuery()
+                ->where('visibility', RecipeVisibility::Public->value);
+
+            if (isset($filters['diet'])) {
+                $this->dietaryFilter->apply($query, (string) $filters['diet']);
+            }
+
+            return $this->applyCommonFiltersAndPaginate($query, $filters);
+        });
+    }
+
+    /**
+     * @return Builder<Recipe>
+     */
+    private function baseQuery(): Builder
+    {
+        return Recipe::query()
             ->with(['category', 'tags', 'image'])
             ->withCount(['ingredients', 'steps']);
+    }
 
+    /**
+     * @param  Builder<Recipe>  $query
+     * @param  array<string, mixed>  $filters
+     * @return LengthAwarePaginator<int, Recipe>
+     */
+    private function applyCommonFiltersAndPaginate(Builder $query, array $filters): LengthAwarePaginator
+    {
         if (isset($filters['q'])) {
             $this->whereMatches($query, (string) $filters['q']);
         }
@@ -49,10 +106,6 @@ final class RecipeSearch
         if (isset($filters['tag'])) {
             $slug = (string) $filters['tag'];
             $query->whereHas('tags', static fn (Builder $tags) => $tags->where('slug', $slug));
-        }
-
-        if (isset($filters['visibility'])) {
-            $query->where('visibility', RecipeVisibility::from((string) $filters['visibility'])->value);
         }
 
         if (isset($filters['max_preparation_time'])) {
@@ -113,6 +166,9 @@ final class RecipeSearch
     }
 
     /**
+     * Applies primary sort column plus deterministic `id` tie-breaker.
+     * New sort strategies (such as aggregated rating in #53) plug into this match.
+     *
      * @param  Builder<Recipe>  $query
      */
     private function applySort(Builder $query, string $sort, string $direction): void

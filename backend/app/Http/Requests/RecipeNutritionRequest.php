@@ -13,7 +13,7 @@ class RecipeNutritionRequest extends RecipeServingsRequest
     public function authorize(): bool
     {
         $this->snapshot = app(RecipeNutritionReader::class)->read((int) $this->route('recipe'));
-        Gate::authorize('view', $this->snapshot->recipe);
+        Gate::forUser($this->user())->authorize('view', $this->snapshot->recipe);
 
         return true;
     }

@@ -7,14 +7,29 @@ use App\Services\Auth\JwtService;
 use Illuminate\Http\UploadedFile;
 
 /**
- * Shared helpers for #47 API feature tests: real Bearer JWT issuance through
- * `/api/auth/login` and binary image fixtures that work without PHP GD.
+ * Shared helpers for #47/#50 API feature tests: real Bearer JWT issuance
+ * through `/api/auth/login` and binary image fixtures that work without PHP GD.
  */
 trait InteractsWithRecipeApi
 {
     private const TEST_PASSWORD = 'CookbookTestPassword123!';
 
     private const TEST_JWT_SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+    protected function setUpInteractsWithRecipeApi(): void
+    {
+        $this->ensureJwtSecretConfigured();
+    }
+
+    protected function ensureJwtSecretConfigured(): void
+    {
+        $secret = config('security.jwt.secret');
+
+        if (! is_string($secret) || preg_match('/^[a-f0-9]{64}$/D', $secret) !== 1) {
+            config()->set('security.jwt.secret', self::TEST_JWT_SECRET);
+            app()->forgetInstance(JwtService::class);
+        }
+    }
 
     protected function createApiUser(bool $admin = false): User
     {
@@ -34,12 +49,7 @@ trait InteractsWithRecipeApi
      */
     protected function bearerHeaders(User $user): array
     {
-        $secret = config('security.jwt.secret');
-
-        if (! is_string($secret) || preg_match('/^[a-f0-9]{64}$/D', $secret) !== 1) {
-            config()->set('security.jwt.secret', self::TEST_JWT_SECRET);
-            app()->forgetInstance(JwtService::class);
-        }
+        $this->ensureJwtSecretConfigured();
 
         $origin = (string) (config('cors.allowed_origins')[0] ?? 'http://localhost:5173');
 

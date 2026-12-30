@@ -190,7 +190,14 @@ class RecipeNutritionTest extends TestCase
         $system = Recipe::factory()->system()->imported()->create();
         $url = "/api/recipes/{$private->id}/nutrition";
 
-        $this->getJson("/api/recipes/{$public->id}/nutrition")->assertUnauthorized();
+        // Guests can read nutrition for public/system recipes, get 404 for private, and 401 on invalid token
+        $this->getJson("/api/recipes/{$public->id}/nutrition")->assertOk();
+        $this->getJson("/api/recipes/{$system->id}/nutrition")->assertOk();
+        $this->getJson($url.'?servings=0')->assertNotFound();
+        $this->withHeaders(['Authorization' => 'Bearer invalid.token.value'])
+            ->getJson("/api/recipes/{$public->id}/nutrition")
+            ->assertUnauthorized();
+
         foreach ([$other, $admin] as $user) {
             $headers = $this->bearerHeaders($user);
             $this->getJson($url.'?servings=0', $headers)->assertNotFound();

@@ -5,28 +5,32 @@ Dokument opisuje wdrożony moduł zarządzania własnymi przepisami użytkownika
 produktów (#45) i konwersją/skalowaniem jednostek (#46).
 
 Model danych: [recipes-data-model.md](recipes-data-model.md).
+Publiczny katalog przepisów: [public-recipe-catalog.md](public-recipe-catalog.md).
 Kontrakt OpenAPI: [openapi.md](openapi.md).
 
 ## 1. Zakres REST API
 
-Wszystkie operacje książki kucharskiej i słowników wymagają Bearer JWT
-(limit `authenticated-api`: 60 żądań / minutę), z wyjątkiem pobierania zdjęcia
-przepisu publicznego.
+Operacje modyfikujące, lista własnych przepisów (`/api/recipes`), słowniki
+edytora (`/api/units`, `/api/recipe-tags`) oraz ocena zgodności z profilem
+(`/compatibility`) wymagają Bearer JWT (limit `authenticated-api`: 60 żądań / minutę).
+Współdzielone endpointy odczytu przepisów i słowników publicznych używają
+opcjonalnego Bearer JWT (`AuthenticateJwtOptional`) — szczegółowy kontrakt
+dostępu gości opisuje [public-recipe-catalog.md](public-recipe-catalog.md).
 
 | Metoda | Ścieżka | Przeznaczenie |
 | --- | --- | --- |
 | GET | `/api/units` | Słownik aktywnych jednostek miary (opcjonalnie `?dimension=mass\|volume\|count`) |
-| GET | `/api/recipe-categories` | Wspólny słownik kategorii przepisów (`RecipeCategorySeeder`) |
-| GET | `/api/recipe-tags` | Wyszukiwanie współdzielonych tagów (`?q=...&limit=...`) |
+| GET | `/api/recipe-categories` | Wspólny słownik kategorii przepisów (`RecipeCategorySeeder`, dostępny także gościom) |
+| GET | `/api/recipe-tags` | Wyszukiwanie współdzielonych tagów do formularza książki kucharskiej (`?q=...&limit=...`) |
 | GET | `/api/recipes` | Lista własnych przepisów z wyszukiwaniem (`q`), filtrami, sortowaniem i paginacją |
 | POST | `/api/recipes` | Transakcyjne utworzenie przepisu ze składnikami, krokami i tagami |
-| GET | `/api/recipes/{recipe}` | Szczegóły przepisu (własnego lub publicznego; cudzy prywatny → `404`) |
+| GET | `/api/recipes/{recipe}` | Szczegóły przepisu (publicznego także dla gościa; prywatnego tylko dla właściciela, inaczej `404`) |
 | PATCH | `/api/recipes/{recipe}` | Częściowa, transakcyjna aktualizacja własnego przepisu |
 | DELETE | `/api/recipes/{recipe}` | Usunięcie własnego przepisu wraz z plikiem zdjęcia |
-| GET | `/api/recipes/{recipe}/scaled` | Skalowanie ilości składników (`?servings=1..100`) bez zapisu |
+| GET | `/api/recipes/{recipe}/scaled` | Skalowanie ilości składników (`?servings=1..100`) bez zapisu (także dla gości dla przepisów publicznych) |
 | GET | `/api/recipes/{recipe}/nutrition` | [Wartości odżywcze](recipe-nutrition.md) dla całego przepisu, jednej porcji i opcjonalnego `?servings=1..100` |
-| GET | `/api/recipes/{recipe}/dietary-classification` | Ogólna klasyfikacja dietetyczna |
-| GET | `/api/recipes/{recipe}/compatibility` | Ocena zgodności przepisu z profilem zalogowanego użytkownika |
+| GET | `/api/recipes/{recipe}/dietary-classification` | Ogólna klasyfikacja dietetyczna (także dla gości dla przepisów publicznych) |
+| GET | `/api/recipes/{recipe}/compatibility` | Ocena zgodności przepisu z profilem zalogowanego użytkownika (wyłącznie JWT) |
 | GET | `/api/recipes/{recipe}/image` | Pobranie zdjęcia przepisu zgodnie z własnością i widocznością |
 | POST | `/api/recipes/{recipe}/image` | Przesłanie lub bezpieczne zastąpienie zdjęcia (`multipart/form-data`) |
 | DELETE | `/api/recipes/{recipe}/image` | Usunięcie zdjęcia przepisu (idempotentne) |
@@ -37,10 +41,11 @@ przepisu publicznego.
   z uwierzytelnionego tokenu JWT; próba przesłania pól własności lub pochodzenia
   zwraca `422 validation_failed`.
 - `RecipePolicy` (bez globalnego `Gate::before`):
-  - cudzy przepis `private` (także dla administratora) zwraca `404 not_found`
+  - cudzy przepis `private` (także dla administratora oraz gościa) zwraca `404 not_found`
     na wszystkich operacjach, w tym odczytach odżywiania, klasyfikacji, zgodności i zdjęcia;
   - cudzy przepis `public` lub systemowy (`owner_type = 'system'`) jest dostępny
-    do odczytu i skalowania, natomiast modyfikacja/usunięcie zwraca `403 forbidden`.
+    do odczytu, skalowania, wartości odżywczych i ogólnej klasyfikacji, natomiast
+    modyfikacja/usunięcie zwraca `403 forbidden`.
 - Zapis i aktualizacja przepisu odbywają się w jednej transakcji PostgreSQL
   (`RecipeService`), a tworzenie tagów korzysta z `INSERT ... ON CONFLICT DO NOTHING`
   (`RecipeTagResolver`) w kolejności posortowanej po slugu.

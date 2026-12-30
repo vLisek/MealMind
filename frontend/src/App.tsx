@@ -21,7 +21,8 @@ import { LoginView } from './views/LoginView';
 import { MyRecipesView } from './views/MyRecipesView';
 import { NotFoundView } from './views/NotFoundView';
 import { ProfileView } from './views/ProfileView';
-import { RecipeDetailView } from './views/RecipeDetailView';
+import { PublicCatalogView } from './views/PublicCatalogView';
+import { PublicRecipeDetailView, RecipeDetailView } from './views/RecipeDetailView';
 import { RecipeCreateView, RecipeEditView } from './views/RecipeFormView';
 import { RegisterView } from './views/RegisterView';
 import { ResetPasswordView } from './views/ResetPasswordView';
@@ -35,6 +36,8 @@ export function App() {
         <Routes>
           <Route element={<PublicLayout />}>
             <Route index element={<HomeView />} />
+            <Route path="/catalog" element={<PublicCatalogView />} />
+            <Route path="/catalog/:recipeId" element={<PublicRecipeDetailView />} />
           </Route>
 
           <Route element={<PublicLayout contentWidth="narrow" />}>

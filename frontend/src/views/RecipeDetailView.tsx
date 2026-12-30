@@ -1,34 +1,68 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
+import { useOptionalAuth } from '../auth';
 import { getApiErrorMessage } from '../auth/errorMessages';
 import { Alert, Button, Card, ErrorState, Input, LoadingState } from '../components/ui';
 import { DeleteRecipeAction } from '../recipes/DeleteRecipeAction';
 import {
   formatPreparationTime,
   formatQuantity,
+  formatRecipeOriginLabel,
   formatServings,
   formatVisibilityLabel,
 } from '../recipes/format';
+import { RecipeCompatibilityPanel } from '../recipes/RecipeCompatibilityPanel';
+import { RecipeDietaryPanel } from '../recipes/RecipeDietaryPanel';
 import { RecipeImage } from '../recipes/RecipeImage';
+import { RecipeNutritionPanel } from '../recipes/RecipeNutritionPanel';
 import { getRecipe, getScaledRecipe } from '../services/recipesApi';
 import type { RecipeDetail, ScaledRecipePayload } from '../types/api';
 
 interface LocationState {
   notice?: string;
+  fromCatalogSearch?: string;
+}
+
+export interface RecipeDetailViewProps {
+  mode?: 'cookbook' | 'public';
+  /** Extension slot prepared for integrating ratings and comments in #53. */
+  reviewsSlot?: ReactNode;
 }
 
 const MIN_SERVINGS = 1;
 const MAX_SERVINGS = 100;
 
-export function RecipeDetailView() {
+function sanitizeCatalogSearch(raw: unknown): string {
+  if (typeof raw !== 'string' || raw === '') {
+    return '';
+  }
+
+  return raw.startsWith('?') ? raw : '';
+}
+
+export function RecipeDetailView({ mode = 'cookbook', reviewsSlot }: RecipeDetailViewProps) {
+  const auth = useOptionalAuth();
   const { recipeId: rawId } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
 
-  const notice = (location.state as LocationState | null)?.notice ?? null;
+  const locationState = (location.state as LocationState | null) ?? null;
+  const notice = locationState?.notice ?? null;
+  const catalogBackSearch = sanitizeCatalogSearch(locationState?.fromCatalogSearch);
+
+  const isPublicMode = mode === 'public';
+  const backPath = isPublicMode ? `/catalog${catalogBackSearch}` : '/recipes';
+  const backLabel = isPublicMode
+    ? '← Wróć do publicznego katalogu'
+    : '← Wróć do listy Moje przepisy';
+  const tagBasePath = isPublicMode ? '/catalog' : '/recipes';
+
   const parsedId = rawId && /^[1-9]\d{0,17}$/.test(rawId) ? Number.parseInt(rawId, 10) : null;
+  const isAuthInitializing = auth?.isInitializing ?? false;
+  const authScopeKey = auth ? `${auth.sessionEpoch}:${auth.user?.id ?? 'guest'}` : 'standalone';
 
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [scaleReloadNonce, setScaleReloadNonce] = useState(0);
   const [detailState, setDetailState] = useState<{
     key: string;
     recipe: RecipeDetail | null;
@@ -49,10 +83,10 @@ export function RecipeDetailView() {
     error: string | null;
   } | null>(null);
 
-  const requestKey = `${parsedId ?? 'invalid'}|${reloadNonce}`;
+  const requestKey = `${parsedId ?? 'invalid'}|${authScopeKey}|${reloadNonce}`;
 
   useEffect(() => {
-    if (parsedId === null) {
+    if (parsedId === null || isAuthInitializing) {
       return;
     }
 
@@ -90,7 +124,7 @@ export function RecipeDetailView() {
       active = false;
       controller.abort();
     };
-  }, [parsedId, requestKey]);
+  }, [isAuthInitializing, parsedId, requestKey]);
 
   const recipe = detailState?.key === requestKey ? detailState.recipe : null;
   const baseServings = recipe?.servings ?? null;
@@ -111,7 +145,7 @@ export function RecipeDetailView() {
 
   const scaleKey =
     shouldFetchScaled && recipe && activeTargetServings !== null
-      ? `${recipe.id}:${activeTargetServings}`
+      ? `${recipe.id}:${activeTargetServings}:${authScopeKey}:${scaleReloadNonce}`
       : null;
 
   useEffect(() => {
@@ -155,21 +189,32 @@ export function RecipeDetailView() {
     };
   }, [activeTargetServings, recipe, scaleKey]);
 
+  const ingredientNamesById = useMemo(() => {
+    const map = new Map<number, string>();
+    if (!recipe) {
+      return map;
+    }
+    for (const item of recipe.ingredients) {
+      map.set(item.id, item.ingredient?.name ?? item.source_ingredient_name ?? 'Składnik');
+    }
+    return map;
+  }, [recipe]);
+
   if (parsedId === null) {
     return (
       <ErrorState
         title="Nie znaleziono przepisu"
         description="Podany identyfikator przepisu jest nieprawidłowy."
         action={
-          <Link to="/recipes" className="ui-button ui-button--secondary ui-button--md">
-            Wróć do listy przepisów
+          <Link to={backPath} className="ui-button ui-button--secondary ui-button--md">
+            {isPublicMode ? 'Wróć do katalogu' : 'Wróć do listy przepisów'}
           </Link>
         }
       />
     );
   }
 
-  const isLoading = !detailState || detailState.key !== requestKey;
+  const isLoading = isAuthInitializing || !detailState || detailState.key !== requestKey;
 
   if (isLoading) {
     return (
@@ -193,8 +238,8 @@ export function RecipeDetailView() {
                 Spróbuj ponownie
               </Button>
             )}
-            <Link to="/recipes" className="ui-button ui-button--secondary ui-button--md">
-              Wróć do listy przepisów
+            <Link to={backPath} className="ui-button ui-button--secondary ui-button--md">
+              {isPublicMode ? 'Wróć do katalogu' : 'Wróć do listy przepisów'}
             </Link>
           </div>
         }
@@ -202,9 +247,24 @@ export function RecipeDetailView() {
     );
   }
 
+  // Owners can edit/delete their own recipes from both cookbook and catalog views;
+  // guests and non-owners only see read-only actions.
+  const canManageRecipe = isPublicMode
+    ? Boolean(auth?.isAuthenticated && recipe.is_owner === true)
+    : recipe.is_owner !== false;
+
   const isScaling = Boolean(scaleKey && (!scaledState || scaledState.key !== scaleKey));
   const scaledPayload = scaleKey && scaledState?.key === scaleKey ? scaledState.payload : null;
   const scalingError = scaleKey && scaledState?.key === scaleKey ? scaledState.error : null;
+
+  // Keep ingredients and nutrition strictly synchronized on the same confirmed
+  // serving count: while scaling is in flight both show loading; on scaling
+  // error both stay on baseServings rather than mixing base and target counts.
+  const confirmedServings = shouldFetchScaled
+    ? scaledPayload
+      ? scaledPayload.target_servings
+      : baseServings
+    : baseServings;
 
   const setTargetServings = (nextValue: number) => {
     const clamped = Math.min(MAX_SERVINGS, Math.max(MIN_SERVINGS, nextValue));
@@ -273,7 +333,7 @@ export function RecipeDetailView() {
   return (
     <div className="recipes-view">
       <p className="catalog-back">
-        <Link to="/recipes">← Wróć do listy Moje przepisy</Link>
+        <Link to={backPath}>{backLabel}</Link>
       </p>
 
       {notice && (
@@ -297,24 +357,28 @@ export function RecipeDetailView() {
         title={recipe.title}
         headingLevel={1}
         headerActions={
-          <Link
-            to={`/recipes/${recipe.id}/edit`}
-            className="ui-button ui-button--secondary ui-button--sm"
-          >
-            Edytuj
-          </Link>
+          canManageRecipe ? (
+            <Link
+              to={`/recipes/${recipe.id}/edit`}
+              className="ui-button ui-button--secondary ui-button--sm"
+            >
+              Edytuj
+            </Link>
+          ) : undefined
         }
         footer={
-          <DeleteRecipeAction
-            recipeId={recipe.id}
-            recipeTitle={recipe.title}
-            onDeleted={() =>
-              navigate('/recipes', {
-                replace: true,
-                state: { notice: `Przepis „${recipe.title}” został usunięty.` },
-              })
-            }
-          />
+          canManageRecipe ? (
+            <DeleteRecipeAction
+              recipeId={recipe.id}
+              recipeTitle={recipe.title}
+              onDeleted={() =>
+                navigate('/recipes', {
+                  replace: true,
+                  state: { notice: `Przepis „${recipe.title}” został usunięty.` },
+                })
+              }
+            />
+          ) : undefined
         }
       >
         <div className="recipe-detail__hero">
@@ -327,14 +391,19 @@ export function RecipeDetailView() {
 
           <div className="recipe-detail__summary">
             <div className="recipe-card__badges">
-              <span
-                className={`catalog-badge ${
-                  recipe.visibility === 'public'
-                    ? 'catalog-badge--active'
-                    : 'recipes-badge--private'
-                }`}
-              >
-                {formatVisibilityLabel(recipe.visibility)}
+              {(!isPublicMode || canManageRecipe) && (
+                <span
+                  className={`catalog-badge ${
+                    recipe.visibility === 'public'
+                      ? 'catalog-badge--active'
+                      : 'recipes-badge--private'
+                  }`}
+                >
+                  {formatVisibilityLabel(recipe.visibility)}
+                </span>
+              )}
+              <span className="catalog-badge recipes-badge--origin">
+                {formatRecipeOriginLabel(recipe.source, recipe.owner_type)}
               </span>
               {recipe.category && <span className="catalog-badge">{recipe.category.name}</span>}
             </div>
@@ -347,6 +416,10 @@ export function RecipeDetailView() {
               <div className="catalog-facts__row">
                 <dt>Bazowa liczba porcji</dt>
                 <dd>{formatServings(recipe.servings)}</dd>
+              </div>
+              <div className="catalog-facts__row">
+                <dt>Pochodzenie</dt>
+                <dd>{formatRecipeOriginLabel(recipe.source, recipe.owner_type)}</dd>
               </div>
               <div className="catalog-facts__row">
                 <dt>Liczba składników</dt>
@@ -363,7 +436,7 @@ export function RecipeDetailView() {
                 {recipe.tags.map((tag) => (
                   <li key={tag.id}>
                     <Link
-                      to={`/recipes?tag=${encodeURIComponent(tag.slug)}`}
+                      to={`${tagBasePath}?tag=${encodeURIComponent(tag.slug)}`}
                       className="recipe-tag-chip"
                     >
                       #{tag.name}
@@ -436,15 +509,42 @@ export function RecipeDetailView() {
                 </p>
               )}
 
-              {activeTargetServings !== baseServings && !servingsInputError && (
+              {isScaling && !servingsInputError && (
                 <p className="recipe-scaler__hint">
-                  {isScaling
-                    ? 'Przeliczanie ilości składników…'
-                    : `Podgląd dla ${formatServings(activeTargetServings)} (oryginalny przepis dla ${formatServings(baseServings)} pozostaje bez zmian).`}
+                  Przeliczanie ilości składników dla {formatServings(activeTargetServings)}…
                 </p>
               )}
 
-              {scalingError && <Alert variant="error">{scalingError}</Alert>}
+              {!isScaling &&
+                !scalingError &&
+                !servingsInputError &&
+                scaledPayload !== null &&
+                confirmedServings !== null &&
+                confirmedServings !== baseServings && (
+                  <p className="recipe-scaler__hint">
+                    Podgląd dla {formatServings(confirmedServings)} (oryginalny przepis dla{' '}
+                    {formatServings(baseServings)} pozostaje bez zmian).
+                  </p>
+                )}
+
+              {scalingError && (
+                <Alert
+                  variant="error"
+                  actions={
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setScaleReloadNonce((n) => n + 1)}
+                    >
+                      Spróbuj ponownie
+                    </Button>
+                  }
+                >
+                  {scalingError} Wyświetlane ilości składników i wartości odżywcze dotyczą bazowej
+                  liczby porcji ({formatServings(baseServings)}).
+                </Alert>
+              )}
             </div>
           ) : (
             <p className="catalog-summary">
@@ -452,49 +552,83 @@ export function RecipeDetailView() {
             </p>
           )}
 
-          <ul className="recipe-ingredients-list">
-            {displayedIngredients.map((item) => {
-              const formattedQty = formatQuantity(item.quantity);
-              const measureText =
-                item.scalingFailure === 'result_out_of_range'
-                  ? 'poza zakresem'
-                  : formattedQty !== ''
-                    ? item.unitSymbol
-                      ? `${formattedQty} ${item.unitSymbol}`
-                      : formattedQty
-                    : (item.sourceQuantityText ?? 'według uznania');
+          {isScaling ? (
+            <LoadingState
+              size="sm"
+              title="Przeliczanie składników…"
+              description={`Pobieranie przeskalowanych ilości dla ${formatServings(activeTargetServings)}.`}
+            />
+          ) : displayedIngredients.length === 0 ? (
+            <p className="catalog-summary">Ten przepis nie ma jeszcze zapisanych składników.</p>
+          ) : (
+            <ul className="recipe-ingredients-list">
+              {displayedIngredients.map((item) => {
+                const formattedQty = formatQuantity(item.quantity);
+                const measureText =
+                  item.scalingFailure === 'result_out_of_range'
+                    ? 'poza zakresem'
+                    : formattedQty !== ''
+                      ? item.unitSymbol
+                        ? `${formattedQty} ${item.unitSymbol}`
+                        : formattedQty
+                      : (item.sourceQuantityText ?? 'według uznania');
 
-              return (
-                <li key={item.id} className="recipe-ingredients-list__item">
-                  <div className="recipe-ingredients-list__main">
-                    <span className="recipe-ingredients-list__name">{item.name}</span>
-                    {item.isInactive && (
-                      <span className="catalog-badge catalog-badge--inactive">Nieaktywny</span>
-                    )}
-                    {item.notes && (
-                      <span className="recipe-ingredients-list__notes">({item.notes})</span>
-                    )}
-                  </div>
-                  <span className="recipe-ingredients-list__amount">{measureText}</span>
-                </li>
-              );
-            })}
-          </ul>
+                return (
+                  <li key={item.id} className="recipe-ingredients-list__item">
+                    <div className="recipe-ingredients-list__main">
+                      <span className="recipe-ingredients-list__name">{item.name}</span>
+                      {item.isInactive && (
+                        <span className="catalog-badge catalog-badge--inactive">Nieaktywny</span>
+                      )}
+                      {item.notes && (
+                        <span className="recipe-ingredients-list__notes">({item.notes})</span>
+                      )}
+                    </div>
+                    <span className="recipe-ingredients-list__amount">{measureText}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </Card>
 
         <Card title="Sposób przygotowania" headingLevel={2}>
-          <ol className="recipe-steps-list">
-            {recipe.steps.map((step) => (
-              <li key={step.id} className="recipe-steps-list__item">
-                <span className="recipe-steps-list__number" aria-hidden="true">
-                  {step.position}
-                </span>
-                <p className="recipe-steps-list__text">{step.instruction}</p>
-              </li>
-            ))}
-          </ol>
+          {recipe.steps.length === 0 ? (
+            <p className="catalog-summary">
+              Ten przepis nie ma jeszcze zapisanych kroków przygotowania.
+            </p>
+          ) : (
+            <ol className="recipe-steps-list">
+              {recipe.steps.map((step) => (
+                <li key={step.id} className="recipe-steps-list__item">
+                  <span className="recipe-steps-list__number" aria-hidden="true">
+                    {step.position}
+                  </span>
+                  <p className="recipe-steps-list__text">{step.instruction}</p>
+                </li>
+              ))}
+            </ol>
+          )}
         </Card>
       </div>
+
+      <RecipeNutritionPanel
+        recipeId={recipe.id}
+        baseServings={baseServings}
+        targetServings={confirmedServings}
+        waitingForScaling={isScaling}
+      />
+
+      <div className="recipe-detail__insights">
+        <RecipeDietaryPanel recipeId={recipe.id} ingredientNamesById={ingredientNamesById} />
+        <RecipeCompatibilityPanel recipeId={recipe.id} ingredientNamesById={ingredientNamesById} />
+      </div>
+
+      {reviewsSlot && <section className="recipe-detail__reviews">{reviewsSlot}</section>}
     </div>
   );
+}
+
+export function PublicRecipeDetailView() {
+  return <RecipeDetailView mode="public" />;
 }

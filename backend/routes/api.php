@@ -74,8 +74,31 @@ Route::get('/recipes/{recipe}/image', [RecipeImageController::class, 'show'])
         ThrottleAuthRequests::class.':recipe-image',
     ]);
 
-// Central ingredient catalog (#45), dictionaries and cookbook (#47). The digit
-// limit keeps any other value a plain 404 instead of an invalid bigint query.
+// Public recipe catalog and shared read endpoints (#50). Guests can browse
+// public resources without a token; sending an invalid Bearer token always
+// returns 401 rather than silently falling back to anonymous mode.
+// Static `/recipes/public*` routes are declared before `/recipes/{recipe}`.
+Route::middleware([
+    AuthenticateJwtOptional::class,
+    ThrottleAuthRequests::class.':public-catalog',
+])->group(function () {
+    Route::get('/recipe-categories', [RecipeCategoryController::class, 'index']);
+    Route::get('/recipes/public', [RecipeController::class, 'publicIndex']);
+    Route::get('/recipes/public/tags', [RecipeTagController::class, 'publicIndex']);
+
+    Route::get('/recipes/{recipe}', [RecipeController::class, 'show'])
+        ->where('recipe', '[1-9][0-9]{0,17}');
+    Route::get('/recipes/{recipe}/scaled', [RecipeController::class, 'scaled'])
+        ->where('recipe', '[1-9][0-9]{0,17}');
+    Route::get('/recipes/{recipe}/nutrition', [RecipeController::class, 'nutrition'])
+        ->where('recipe', '[1-9][0-9]{0,17}');
+    Route::get('/recipes/{recipe}/dietary-classification', [RecipeController::class, 'dietaryClassification'])
+        ->where('recipe', '[1-9][0-9]{0,17}');
+});
+
+// Central ingredient catalog (#45), protected dictionaries, cookbook CRUD (#47)
+// and personalized dietary compatibility (#49). The digit limit keeps any other
+// value a plain 404 instead of an invalid bigint query.
 Route::middleware([
     AuthenticateJwt::class,
     ThrottleAuthRequests::class.':authenticated-api',
@@ -85,22 +108,13 @@ Route::middleware([
         ->where('ingredient', '[1-9][0-9]{0,17}');
 
     Route::get('/units', [UnitController::class, 'index']);
-    Route::get('/recipe-categories', [RecipeCategoryController::class, 'index']);
     Route::get('/recipe-tags', [RecipeTagController::class, 'index']);
 
     Route::get('/recipes', [RecipeController::class, 'index']);
     Route::post('/recipes', [RecipeController::class, 'store']);
-    Route::get('/recipes/{recipe}', [RecipeController::class, 'show'])
-        ->where('recipe', '[1-9][0-9]{0,17}');
     Route::patch('/recipes/{recipe}', [RecipeController::class, 'update'])
         ->where('recipe', '[1-9][0-9]{0,17}');
     Route::delete('/recipes/{recipe}', [RecipeController::class, 'destroy'])
-        ->where('recipe', '[1-9][0-9]{0,17}');
-    Route::get('/recipes/{recipe}/scaled', [RecipeController::class, 'scaled'])
-        ->where('recipe', '[1-9][0-9]{0,17}');
-    Route::get('/recipes/{recipe}/nutrition', [RecipeController::class, 'nutrition'])
-        ->where('recipe', '[1-9][0-9]{0,17}');
-    Route::get('/recipes/{recipe}/dietary-classification', [RecipeController::class, 'dietaryClassification'])
         ->where('recipe', '[1-9][0-9]{0,17}');
     Route::get('/recipes/{recipe}/compatibility', [RecipeController::class, 'compatibility'])
         ->where('recipe', '[1-9][0-9]{0,17}');

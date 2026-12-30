@@ -47,11 +47,11 @@ use OpenApi\Spec as OA;
 )]
 #[OA\Tag(
     name: 'Dictionaries',
-    description: 'Wspólne słowniki jednostek miary, kategorii i tagów przepisów.'
+    description: 'Wspólne słowniki jednostek miary, kategorii i tagów przepisów (publicznych oraz chronionych).'
 )]
 #[OA\Tag(
     name: 'Recipes',
-    description: 'Zarządzanie własnymi przepisami użytkownika (książka kucharska), skalowanie porcji i zarządzanie zdjęciami.'
+    description: 'Publiczny katalog przepisów, zarządzanie własnymi przepisami użytkownika (książka kucharska), skalowanie porcji, wartości odżywcze, klasyfikacja dietetyczna oraz zarządzanie zdjęciami.'
 )]
 #[OA\Security\Scheme\Http(
     component: 'bearerAuth',

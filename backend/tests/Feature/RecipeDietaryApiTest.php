@@ -74,22 +74,36 @@ class RecipeDietaryApiTest extends TestCase
     public function test_both_endpoints_follow_the_cookbook_visibility_policy(): void
     {
         $base = "/api/recipes/{$this->recipe->id}";
-        foreach (['dietary-classification', 'compatibility'] as $endpoint) {
-            $this->getJson("$base/$endpoint")->assertUnauthorized();
-            $this->getJson("/api/recipes/999999999/$endpoint")->assertUnauthorized();
-        }
+
+        // General dietary classification is public for public recipes; compatibility always requires JWT
+        $this->getJson("$base/dietary-classification")->assertOk();
+        $this->getJson('/api/recipes/999999999/dietary-classification')->assertNotFound();
+        $this->getJson("$base/dietary-classification", ['Authorization' => 'Bearer invalid.token.value'])
+            ->assertUnauthorized();
+
+        $this->getJson("$base/compatibility")->assertUnauthorized();
+        $this->getJson('/api/recipes/999999999/compatibility')->assertUnauthorized();
 
         $this->admin = $this->createApiUser(admin: true);
         $viewer = $this->bearerHeaders($this->viewer);
         $admin = $this->bearerHeaders($this->admin);
         $owner = $this->bearerHeaders($this->owner);
+
+        // Switching to private immediately hides dietary-classification from guests, other users, and admins
         $this->recipe->update(['visibility' => 'private']);
+
+        $this->getJson("$base/dietary-classification")->assertNotFound()->assertJsonPath('error.code', 'not_found');
         foreach (['dietary-classification', 'compatibility'] as $endpoint) {
             $this->getJson("$base/$endpoint", $viewer)->assertNotFound()->assertJsonPath('error.code', 'not_found');
             $this->getJson("$base/$endpoint", $admin)->assertNotFound();
             $this->getJson("/api/recipes/999999999/$endpoint", $owner)->assertNotFound();
             $this->getJson("$base/$endpoint", $owner)->assertOk();
         }
+
+        // Switching back to public restores guest read access to general classification while keeping compatibility JWT-only
+        $this->recipe->update(['visibility' => 'public']);
+        $this->getJson("$base/dietary-classification")->assertOk();
+        $this->getJson("$base/compatibility")->assertUnauthorized();
     }
 
     public function test_responses_report_incomplete_evidence_and_read_current_assignments_positions_and_profile(): void
@@ -107,7 +121,9 @@ class RecipeDietaryApiTest extends TestCase
         $general = $this->getJson("$base/dietary-classification", $viewer)->assertOk()
             ->assertJsonPath('data.recipe_id', $this->recipe->id)
             ->assertJsonMissingPath('data.requirements')->assertJsonMissingPath('data.preferences');
+        $generalForGuest = $this->getJson("$base/dietary-classification")->assertOk();
         $generalForOwner = $this->getJson("$base/dietary-classification", $owner)->assertOk();
+        $this->assertSame($general->json(), $generalForGuest->json());
         $this->assertSame($general->json(), $generalForOwner->json());
         $property = collect($general->json('data.properties'))->firstWhere('code', $this->property->code);
         $this->assertSame('may_contain', $property['status']);
