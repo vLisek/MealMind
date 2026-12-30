@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\UnitDimension;
 use App\Models\Ingredient;
 use App\Models\Recipe;
+use App\Models\RecipeImage;
 use App\Models\RecipeIngredient;
 use App\Models\RecipeStep;
 use App\Models\RecipeTag;
@@ -19,7 +20,8 @@ use Tests\TestCase;
 /**
  * Verifies MVCC snapshot consistency for public catalog list, recipe detail,
  * scaling, and image delivery when an owner concurrently switches a recipe to
- * private and updates its content or assets on another PostgreSQL connection.
+ * private and updates its content or replaces/deletes its image on another
+ * PostgreSQL connection.
  */
 class PublicRecipeCatalogConcurrencyTest extends TestCase
 {
@@ -281,5 +283,189 @@ class PublicRecipeCatalogConcurrencyTest extends TestCase
         // Subsequent guest request stays 404, while the owner can access their private image
         $this->get("/api/recipes/{$this->recipe->id}/image")->assertNotFound();
         $this->get("/api/recipes/{$this->recipe->id}/image", $this->bearerHeaders($this->owner))->assertOk();
+    }
+
+    public function test_concurrent_replace_before_stream_open_serves_consistent_replacement_image_and_etag(): void
+    {
+        $oldPath = 'recipes/existing-v1.png';
+        $oldBytes = $this->makePngFile(400, 300)->get();
+        Storage::disk('recipe_images')->put($oldPath, $oldBytes);
+
+        $image = new RecipeImage([
+            'disk' => 'recipe_images',
+            'path' => $oldPath,
+            'mime_type' => 'image/png',
+            'size_bytes' => strlen($oldBytes),
+            'width' => 400,
+            'height' => 300,
+        ]);
+        $image->recipe_id = $this->recipe->id;
+        $image->save();
+
+        // Capture initial ETag of V1
+        $initialResponse = $this->get("/api/recipes/{$this->recipe->id}/image")->assertOk();
+        $oldEtag = (string) $initialResponse->headers->get('ETag');
+        $this->assertNotSame('', $oldEtag);
+        $this->assertSame($oldBytes, $initialResponse->streamedContent());
+
+        $newPath = 'recipes/replaced-v2.webp';
+        $newBytes = $this->makeWebpFile(800, 600)->get();
+
+        $replaced = false;
+        $reader = DB::getDefaultConnection();
+
+        DB::listen(function (QueryExecuted $event) use ($reader, &$replaced, $oldPath, $newPath, $newBytes): void {
+            if ($replaced || $event->connectionName !== $reader || ! preg_match('/\bfrom\s+"?recipe_images\b/i', $event->sql)) {
+                return;
+            }
+
+            // Simulate RecipeImageService::replace() completing between DB snapshot read and stream open:
+            // write new file, commit DB update, and unlink the old file.
+            Storage::disk('recipe_images')->put($newPath, $newBytes);
+
+            $writer = DB::connection(self::WRITER);
+            $writer->transaction(function () use ($writer, $newPath, $newBytes): void {
+                $writer->table('recipe_images')
+                    ->where('recipe_id', $this->recipe->id)
+                    ->update([
+                        'path' => $newPath,
+                        'mime_type' => 'image/webp',
+                        'size_bytes' => strlen($newBytes),
+                        'width' => 800,
+                        'height' => 600,
+                        'updated_at' => now()->addSeconds(5),
+                    ]);
+            });
+
+            Storage::disk('recipe_images')->delete($oldPath);
+            $replaced = true;
+        });
+
+        // Client sends stale V1 ETag while V1 is replaced and unlinked mid-flight:
+        // controller retries on a fresh snapshot and returns consistent V2 headers + bytes (never 304/500/truncated 200).
+        $response = $this->get("/api/recipes/{$this->recipe->id}/image", [
+            'If-None-Match' => $oldEtag,
+        ]);
+
+        $this->assertTrue($replaced);
+        $response->assertOk();
+        $response->assertHeader('Content-Type', 'image/webp');
+        $response->assertHeader('Content-Length', (string) strlen($newBytes));
+        $response->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->assertNotSame($oldEtag, (string) $response->headers->get('ETag'));
+        $this->assertSame($newBytes, $response->streamedContent());
+    }
+
+    public function test_opened_image_stream_completes_even_if_existing_image_is_replaced_before_streaming_body(): void
+    {
+        $ownerHeaders = $this->bearerHeaders($this->owner);
+
+        // Upload V1 via the real API endpoint
+        $uploadV1 = $this->post("/api/recipes/{$this->recipe->id}/image", [
+            'image' => $this->makePngFile(400, 300, 'v1.png'),
+        ], $ownerHeaders)->assertOk();
+        $this->assertSame('image/png', $uploadV1->json('data.mime_type'));
+
+        $v1Record = $this->recipe->image()->firstOrFail();
+        $v1Path = $v1Record->path;
+        $v1Bytes = (string) Storage::disk('recipe_images')->get($v1Path);
+
+        // Start guest GET: controller authorizes, opens the V1 file descriptor, and returns StreamedResponse
+        // before the body callback has executed.
+        $inFlightResponse = $this->get("/api/recipes/{$this->recipe->id}/image");
+        $inFlightResponse->assertOk();
+        $inFlightResponse->assertHeader('Content-Type', 'image/png');
+        $inFlightResponse->assertHeader('Content-Length', (string) strlen($v1Bytes));
+        $v1Etag = (string) $inFlightResponse->headers->get('ETag');
+
+        // Concurrently replace V1 with V2 via the real service — this commits V2 and unlinks V1 on disk.
+        $this->post("/api/recipes/{$this->recipe->id}/image", [
+            'image' => $this->makeWebpFile(800, 600, 'v2.webp'),
+        ], $ownerHeaders)->assertOk();
+
+        $this->assertFalse(Storage::disk('recipe_images')->exists($v1Path));
+
+        // Streaming the already-authorized V1 response completes cleanly with the exact V1 bytes
+        // matching its already-sent Content-Type, Content-Length, and ETag.
+        $this->assertSame($v1Bytes, $inFlightResponse->streamedContent());
+
+        // Subsequent guest request sees V2 with a fresh ETag and complete V2 bytes.
+        $v2Record = $this->recipe->image()->firstOrFail();
+        $v2Bytes = (string) Storage::disk('recipe_images')->get($v2Record->path);
+
+        $nextResponse = $this->get("/api/recipes/{$this->recipe->id}/image", [
+            'If-None-Match' => $v1Etag,
+        ])->assertOk();
+        $nextResponse->assertHeader('Content-Type', 'image/webp');
+        $nextResponse->assertHeader('Content-Length', (string) strlen($v2Bytes));
+        $this->assertNotSame($v1Etag, (string) $nextResponse->headers->get('ETag'));
+        $this->assertSame($v2Bytes, $nextResponse->streamedContent());
+    }
+
+    public function test_concurrent_replace_with_privatization_returns_404_for_guest_and_200_for_owner(): void
+    {
+        $oldPath = 'recipes/public-before-private.png';
+        $oldBytes = $this->makePngFile(400, 300)->get();
+        Storage::disk('recipe_images')->put($oldPath, $oldBytes);
+
+        $image = new RecipeImage([
+            'disk' => 'recipe_images',
+            'path' => $oldPath,
+            'mime_type' => 'image/png',
+            'size_bytes' => strlen($oldBytes),
+            'width' => 400,
+            'height' => 300,
+        ]);
+        $image->recipe_id = $this->recipe->id;
+        $image->save();
+
+        $privatePath = 'recipes/private-replacement.webp';
+        $privateBytes = $this->makeWebpFile(800, 600)->get();
+
+        $switched = false;
+        $reader = DB::getDefaultConnection();
+
+        DB::listen(function (QueryExecuted $event) use ($reader, &$switched, $oldPath, $privatePath, $privateBytes): void {
+            if ($switched || $event->connectionName !== $reader || ! preg_match('/\bfrom\s+"?recipe_images\b/i', $event->sql)) {
+                return;
+            }
+
+            Storage::disk('recipe_images')->put($privatePath, $privateBytes);
+
+            $writer = DB::connection(self::WRITER);
+            $writer->transaction(function () use ($writer, $privatePath, $privateBytes): void {
+                $writer->table('recipes')
+                    ->where('id', $this->recipe->id)
+                    ->update(['visibility' => 'private']);
+
+                $writer->table('recipe_images')
+                    ->where('recipe_id', $this->recipe->id)
+                    ->update([
+                        'path' => $privatePath,
+                        'mime_type' => 'image/webp',
+                        'size_bytes' => strlen($privateBytes),
+                        'width' => 800,
+                        'height' => 600,
+                        'updated_at' => now()->addSeconds(5),
+                    ]);
+            });
+
+            Storage::disk('recipe_images')->delete($oldPath);
+            $switched = true;
+        });
+
+        // Guest retry must re-authorize on the fresh snapshot and receive 404 (never the new private image).
+        $this->get("/api/recipes/{$this->recipe->id}/image")->assertNotFound();
+        $this->assertTrue($switched);
+
+        // Owner still receives the new private replacement image with private, no-store caching.
+        $ownerResponse = $this->get(
+            "/api/recipes/{$this->recipe->id}/image",
+            $this->bearerHeaders($this->owner),
+        )->assertOk();
+        $ownerResponse->assertHeader('Content-Type', 'image/webp');
+        $ownerResponse->assertHeader('Content-Length', (string) strlen($privateBytes));
+        $this->assertStringContainsString('no-store', (string) $ownerResponse->headers->get('Cache-Control'));
+        $this->assertSame($privateBytes, $ownerResponse->streamedContent());
     }
 }
