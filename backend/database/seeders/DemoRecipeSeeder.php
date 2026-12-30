@@ -54,10 +54,14 @@ use Throwable;
  *   state in the database or on disk.
  * - Refuses to attach demo recipes to colliding pre-existing accounts (e.g. an
  *   administrator or another user sharing a demo e-mail).
- * - Matches USDA products by `(source = 'usda_fdc', external_id)` without
- *   overwriting existing nutrition/density or reactivating inactive products,
- *   and refuses to create new recipes referencing inactive catalog products.
- * - Never mutates pre-existing manual products sharing the same normalized name.
+ * - Matches USDA products by `(source = 'usda_fdc', external_id)` and non-USDA
+ *   demo products by `(source = 'mealmind_demo', external_id = 'mealmind_demo_v1:<key>')`
+ *   so identification remains durable even if a user removes the product from
+ *   all demo recipes, without mutating unrelated manual catalog entries.
+ * - Locks existing catalog products required by pending recipes in ascending ID
+ *   order with PostgreSQL `FOR NO KEY UPDATE` before checking `is_active` and
+ *   holds those locks through recipe ingredient writes until commit, preventing
+ *   concurrent deactivation between verification and persistence.
  * - Writes conservative dietary assessments through `IngredientDietaryPropertyWriter`
  *   and preserves any pre-existing conflicting documented assessments without
  *   leaving partial writes or blocking subsequent runs.
@@ -117,7 +121,7 @@ class DemoRecipeSeeder extends Seeder
                     static fn (array $definition): bool => ! isset($existingDemoKeys[$definition['demo_key']]),
                 ));
 
-                $this->assertPendingIngredientsAreActive($pendingRecipes, $ingredientDefinitions);
+                $pendingIngredientKeys = $this->lockAndAssertPendingIngredientsActive($pendingRecipes, $ingredientDefinitions);
 
                 $passwordHash = Hash::make($password);
                 $owners = [
@@ -159,7 +163,12 @@ class DemoRecipeSeeder extends Seeder
                     ),
                 ];
 
-                $ingredients = $this->seedIngredients($ingredientDefinitions, $units, $dietaryProperties);
+                $ingredients = $this->seedIngredients(
+                    $ingredientDefinitions,
+                    $units,
+                    $dietaryProperties,
+                    $pendingIngredientKeys,
+                );
 
                 $createdCount = 0;
                 $skippedCount = count($recipeDefinitions) - count($pendingRecipes);
@@ -316,19 +325,27 @@ class DemoRecipeSeeder extends Seeder
     }
 
     /**
-     * Ensures no pending demo recipe would attach an inactive catalog product.
-     * Existing already-seeded recipes are skipped and therefore unaffected by
-     * later catalog deactivations.
+     * Locks all existing catalog products referenced by pending demo recipes in
+     * ascending ID order (`FOR NO KEY UPDATE`) and verifies `is_active = true`.
+     *
+     * Holding the `FOR NO KEY UPDATE` row locks through the remainder of the
+     * transaction prevents any concurrent transaction (e.g. an admin PATCH
+     * deactivating a product) from changing `is_active` between this check and
+     * `recipe_ingredients` persistence, and serializes cleanly with in-flight
+     * deactivations without deadlocking against `IngredientCatalogService` or
+     * `IngredientDietaryPropertyWriter`.
      *
      * @param  list<array<string, mixed>>  $pendingRecipes
      * @param  array<string, array<string, mixed>>  $ingredientDefinitions
+     * @return array<string, list<string>> Map of pending ingredient key => list of pending demo recipe keys
      */
-    private function assertPendingIngredientsAreActive(array $pendingRecipes, array $ingredientDefinitions): void
+    private function lockAndAssertPendingIngredientsActive(array $pendingRecipes, array $ingredientDefinitions): array
     {
         if ($pendingRecipes === []) {
-            return;
+            return [];
         }
 
+        /** @var array<string, list<string>> $requiredByKey */
         $requiredByKey = [];
 
         foreach ($pendingRecipes as $recipe) {
@@ -337,33 +354,63 @@ class DemoRecipeSeeder extends Seeder
             }
         }
 
-        foreach ($requiredByKey as $ingredientKey => $demoKeys) {
-            $definition = $ingredientDefinitions[$ingredientKey];
-            $fdcId = $definition['usda_fdc_id'];
+        /** @var array<int, array{key: string, source: string, external_id: string, demo_keys: list<string>}> $matchedByIngredientId */
+        $matchedByIngredientId = [];
 
-            if ($fdcId === null) {
-                continue;
-            }
+        foreach ($requiredByKey as $ingredientKey => $demoKeys) {
+            $identity = $this->sourceIdentity($ingredientKey, $ingredientDefinitions[$ingredientKey]);
 
             $existingSource = IngredientSource::query()
-                ->where('source', UsdaCatalogWriter::SOURCE)
-                ->where('external_id', $fdcId)
+                ->where('source', $identity['source'])
+                ->where('external_id', $identity['external_id'])
                 ->first();
 
             if ($existingSource === null) {
                 continue;
             }
 
-            $ingredient = Ingredient::query()->findOrFail($existingSource->ingredient_id);
+            $matchedByIngredientId[$existingSource->ingredient_id] = [
+                'key' => $ingredientKey,
+                'source' => $identity['source'],
+                'external_id' => $identity['external_id'],
+                'demo_keys' => array_values(array_unique($demoKeys)),
+            ];
+        }
+
+        if ($matchedByIngredientId === []) {
+            return $requiredByKey;
+        }
+
+        $ingredientIds = array_keys($matchedByIngredientId);
+        sort($ingredientIds, SORT_NUMERIC);
+
+        // Lock `ingredients` rows first in deterministic ID order so concurrent
+        // updates wait until commit and in-flight updates commit before we read `is_active`.
+        $lockedIngredients = Ingredient::query()
+            ->whereIn('id', $ingredientIds)
+            ->orderBy('id')
+            ->lock('for no key update')
+            ->get()
+            ->keyBy('id');
+
+        foreach ($ingredientIds as $ingredientId) {
+            $ingredient = $lockedIngredients->get($ingredientId);
+
+            if ($ingredient === null) {
+                continue;
+            }
 
             if (! $ingredient->is_active) {
-                $recipesList = implode(', ', array_unique($demoKeys));
+                $meta = $matchedByIngredientId[$ingredientId];
+                $recipesList = implode(', ', $meta['demo_keys']);
 
                 throw new RuntimeException(
-                    "Cannot create demo recipe(s) [{$recipesList}] because USDA catalog ingredient [{$ingredient->name}] (FDC {$fdcId}, ID {$ingredient->id}) is inactive."
+                    "Cannot create demo recipe(s) [{$recipesList}] because catalog ingredient [{$ingredient->name}] ({$meta['source']}:{$meta['external_id']}, ID {$ingredient->id}) is inactive."
                 );
             }
         }
+
+        return $requiredByKey;
     }
 
     /**
@@ -421,17 +468,28 @@ class DemoRecipeSeeder extends Seeder
      * @param  array<string, array<string, mixed>>  $definitions
      * @param  array<string, Unit>  $units
      * @param  array<string, DietaryProperty>  $dietaryProperties
+     * @param  array<string, list<string>>  $pendingIngredientKeys
      * @return array<string, Ingredient>
      */
-    private function seedIngredients(array $definitions, array $units, array $dietaryProperties): array
-    {
+    private function seedIngredients(
+        array $definitions,
+        array $units,
+        array $dietaryProperties,
+        array $pendingIngredientKeys,
+    ): array {
         $normalizer = app(IngredientNameNormalizer::class);
         $dietaryWriter = app(IngredientDietaryPropertyWriter::class);
 
         $resolved = [];
 
         foreach ($definitions as $key => $definition) {
-            [$ingredient, $created] = $this->findOrCreateIngredient($definition, $normalizer);
+            $pendingDemoKeys = $pendingIngredientKeys[$key] ?? [];
+            [$ingredient, $created] = $this->findOrCreateIngredient(
+                key: $key,
+                definition: $definition,
+                normalizer: $normalizer,
+                pendingDemoKeys: $pendingDemoKeys,
+            );
 
             if ($definition['usda_fdc_id'] !== null || $created) {
                 $this->ensureAliases($ingredient, $definition, $normalizer);
@@ -465,86 +523,99 @@ class DemoRecipeSeeder extends Seeder
 
     /**
      * @param  array<string, mixed>  $definition
+     * @param  list<string>  $pendingDemoKeys
      * @return array{0: Ingredient, 1: bool}
      */
-    private function findOrCreateIngredient(array $definition, IngredientNameNormalizer $normalizer): array
-    {
-        $fdcId = $definition['usda_fdc_id'];
+    private function findOrCreateIngredient(
+        string $key,
+        array $definition,
+        IngredientNameNormalizer $normalizer,
+        array $pendingDemoKeys,
+    ): array {
+        $identity = $this->sourceIdentity($key, $definition);
 
-        if ($fdcId !== null) {
-            $existingSource = IngredientSource::query()
-                ->where('source', UsdaCatalogWriter::SOURCE)
-                ->where('external_id', $fdcId)
-                ->first();
-
-            if ($existingSource !== null) {
-                return [Ingredient::query()->findOrFail($existingSource->ingredient_id), false];
-            }
-
-            $ingredient = Ingredient::query()->create([
-                'name' => $definition['name'],
-                'normalized_name' => $normalizer->normalize($definition['name']),
-                'description' => $definition['description'],
-                'density_g_per_ml' => $definition['density_g_per_ml'],
-                'is_active' => true,
-            ]);
-
-            $source = new IngredientSource([
-                'source_name' => $definition['usda_source_name'],
-                'source_version' => DemoIngredientsData::USDA_SOURCE_VERSION,
-                'imported_at' => now(),
-            ]);
-            $source->ingredient_id = $ingredient->id;
-            $source->source = UsdaCatalogWriter::SOURCE;
-            $source->external_id = $fdcId;
-            $source->save();
-
-            if ($definition['nutrition'] !== null) {
-                $nutrition = new IngredientNutrition($definition['nutrition']);
-                $nutrition->ingredient_id = $ingredient->id;
-                $nutrition->source = UsdaCatalogWriter::SOURCE;
-                $nutrition->ingredient_source_id = $source->id;
-                $nutrition->save();
-            }
-
-            return [$ingredient, true];
-        }
-
-        // Manual demo products never attach to or mutate pre-existing manual
-        // catalog entries that happen to share the same normalized name.
-        // Only reuse an active manual product already linked to this demo dataset.
-        $normalizedName = $normalizer->normalize($definition['name']);
-        $existingDemoManual = Ingredient::query()
-            ->where('normalized_name', $normalizedName)
-            ->where('is_active', true)
-            ->whereDoesntHave('sources')
-            ->whereHas('recipeIngredients.recipe', static function ($query): void {
-                $query->where('source_metadata->dataset', DemoRecipesData::DATASET_ID);
-            })
-            ->orderBy('id')
+        $existingSource = IngredientSource::query()
+            ->where('source', $identity['source'])
+            ->where('external_id', $identity['external_id'])
             ->first();
 
-        if ($existingDemoManual !== null) {
-            return [$existingDemoManual, false];
+        if ($existingSource !== null) {
+            $existing = Ingredient::query()
+                ->lock('for no key update')
+                ->find($existingSource->ingredient_id);
+
+            if ($existing !== null) {
+                if ($pendingDemoKeys !== [] && ! $existing->is_active) {
+                    $recipesList = implode(', ', array_unique($pendingDemoKeys));
+
+                    throw new RuntimeException(
+                        "Cannot create demo recipe(s) [{$recipesList}] because catalog ingredient [{$existing->name}] ({$identity['source']}:{$identity['external_id']}, ID {$existing->id}) is inactive."
+                    );
+                }
+
+                return [$existing, false];
+            }
         }
 
         $ingredient = Ingredient::query()->create([
             'name' => $definition['name'],
-            'normalized_name' => $normalizedName,
+            'normalized_name' => $normalizer->normalize($definition['name']),
             'description' => $definition['description'],
             'density_g_per_ml' => $definition['density_g_per_ml'],
             'is_active' => true,
         ]);
 
+        $source = new IngredientSource([
+            'source_name' => $identity['source_name'],
+            'source_version' => $identity['source_version'],
+            'imported_at' => now(),
+        ]);
+        $source->ingredient_id = $ingredient->id;
+        $source->source = $identity['source'];
+        $source->external_id = $identity['external_id'];
+        $source->save();
+
         if ($definition['nutrition'] !== null) {
             $nutrition = new IngredientNutrition($definition['nutrition']);
             $nutrition->ingredient_id = $ingredient->id;
-            $nutrition->source = 'manual';
-            $nutrition->ingredient_source_id = null;
+
+            if ($definition['usda_fdc_id'] !== null) {
+                $nutrition->source = UsdaCatalogWriter::SOURCE;
+                $nutrition->ingredient_source_id = $source->id;
+            } else {
+                $nutrition->source = 'manual';
+                $nutrition->ingredient_source_id = null;
+            }
+
             $nutrition->save();
         }
 
         return [$ingredient, true];
+    }
+
+    /**
+     * Returns the durable `(source, external_id)` identity used in `ingredient_sources`.
+     *
+     * @param  array<string, mixed>  $definition
+     * @return array{source: string, external_id: string, source_name: string, source_version: string}
+     */
+    private function sourceIdentity(string $key, array $definition): array
+    {
+        if ($definition['usda_fdc_id'] !== null) {
+            return [
+                'source' => UsdaCatalogWriter::SOURCE,
+                'external_id' => $definition['usda_fdc_id'],
+                'source_name' => (string) $definition['usda_source_name'],
+                'source_version' => DemoIngredientsData::USDA_SOURCE_VERSION,
+            ];
+        }
+
+        return [
+            'source' => DemoIngredientsData::DEMO_SOURCE,
+            'external_id' => DemoRecipesData::DATASET_ID.':'.$key,
+            'source_name' => (string) $definition['name'],
+            'source_version' => DemoRecipesData::DATASET_ID,
+        ];
     }
 
     /**
@@ -676,6 +747,13 @@ class DemoRecipeSeeder extends Seeder
 
         foreach ($definition['ingredients'] as $index => $item) {
             $ingredientModel = $ingredients[$item['ingredient']];
+
+            if (! $ingredientModel->is_active) {
+                throw new RuntimeException(
+                    "Cannot attach inactive catalog ingredient [{$ingredientModel->name}] (ID {$ingredientModel->id}) to demo recipe [{$definition['demo_key']}]."
+                );
+            }
+
             $unitModel = $units[$item['unit']];
 
             $recipeIngredient = new RecipeIngredient([

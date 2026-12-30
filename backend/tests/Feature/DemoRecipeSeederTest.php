@@ -16,6 +16,7 @@ use App\Models\IngredientSource;
 use App\Models\Recipe;
 use App\Models\RecipeCategory;
 use App\Models\RecipeImage;
+use App\Models\RecipeIngredient;
 use App\Models\User;
 use App\Services\Dietary\RecipeDietaryQuery;
 use App\Services\Ingredients\IngredientDietaryPropertyWriter;
@@ -121,6 +122,28 @@ class DemoRecipeSeederTest extends TestCase
         $this->assertSame(8, $recipes->count() - $imagesCount);
         $this->assertCount(60, Ingredient::query()->get());
         $this->assertSame(59, IngredientSource::query()->where('source', UsdaCatalogWriter::SOURCE)->count());
+
+        $this->assertSame(
+            1,
+            IngredientSource::query()
+                ->where('source', DemoIngredientsData::DEMO_SOURCE)
+                ->where('external_id', DemoRecipesData::DATASET_ID.':homemade_herb_blend')
+                ->count()
+        );
+
+        // Verify Polish UTF-8 encoding (including celery) with no corrupted '?' characters.
+        $celerySource = IngredientSource::query()
+            ->where('source', UsdaCatalogWriter::SOURCE)
+            ->where('external_id', '169988')
+            ->firstOrFail();
+        $celery = Ingredient::query()->findOrFail($celerySource->ingredient_id);
+        $this->assertSame('Seler naciowy świeży', $celery->name);
+        $this->assertSame('Świeże łodygi selera naciowego (USDA SR Legacy).', $celery->description);
+
+        foreach (Ingredient::query()->get() as $ingredient) {
+            $this->assertStringNotContainsString('?', $ingredient->name);
+            $this->assertStringNotContainsString('?', (string) $ingredient->description);
+        }
 
         // No undocumented allergen/intolerance `absent` or speculative `may_contain` assessments in shared catalog.
         $this->assertSame(
@@ -370,6 +393,139 @@ class DemoRecipeSeederTest extends TestCase
                 ->where('normalized_name', 'mieszanka ziol srodziemnomorskich domowa')
                 ->count()
         );
+    }
+
+    public function test_demo_seeder_remains_idempotent_after_unlinking_non_usda_demo_product_from_all_recipes(): void
+    {
+        $this->seed(DemoRecipeSeeder::class);
+
+        $herbSource = IngredientSource::query()
+            ->where('source', DemoIngredientsData::DEMO_SOURCE)
+            ->where('external_id', DemoRecipesData::DATASET_ID.':homemade_herb_blend')
+            ->firstOrFail();
+        $herbBlend = Ingredient::query()->findOrFail($herbSource->ingredient_id);
+
+        // Simulate a user removing the ingredient from every demo recipe and renaming it.
+        RecipeIngredient::query()->where('ingredient_id', $herbBlend->id)->delete();
+        $herbBlend->fill([
+            'name' => 'Moja przemianowana mieszanka ziół',
+            'normalized_name' => 'moja przemianowana mieszanka ziol',
+        ])->save();
+
+        $this->assertSame(0, RecipeIngredient::query()->where('ingredient_id', $herbBlend->id)->count());
+
+        // Re-running the seeder repeatedly must not create duplicate ingredient copies.
+        $this->seed(DemoRecipeSeeder::class);
+        $this->seed(DemoRecipeSeeder::class);
+
+        $this->assertSame(60, Ingredient::query()->count());
+        $this->assertSame(
+            1,
+            IngredientSource::query()
+                ->where('source', DemoIngredientsData::DEMO_SOURCE)
+                ->where('external_id', DemoRecipesData::DATASET_ID.':homemade_herb_blend')
+                ->count()
+        );
+        $this->assertSame('Moja przemianowana mieszanka ziół', $herbBlend->fresh()->name);
+
+        // Even if a demo recipe is later deleted and recreated, it re-attaches the same product ID.
+        $pepperRecipe = $this->demoRecipe('papryka-faszerowana-ziola-domowe');
+        $pepperRecipe->delete();
+
+        $this->seed(DemoRecipeSeeder::class);
+
+        $this->assertSame(60, Ingredient::query()->count());
+        $recreatedPepper = $this->demoRecipe('papryka-faszerowana-ziola-domowe');
+        $this->assertTrue(
+            $recreatedPepper->ingredients()->where('ingredient_id', $herbBlend->id)->exists()
+        );
+    }
+
+    public function test_demo_seeder_blocks_on_in_flight_deactivation_and_aborts_atomically_when_committed(): void
+    {
+        // Subprocess uses the real recipe_images disk.
+        Storage::forgetDisk('recipe_images');
+        $realDisk = Storage::disk('recipe_images');
+        $filesBefore = $realDisk->allFiles('recipes');
+
+        $banana = Ingredient::query()->create([
+            'name' => 'Bananas, raw',
+            'normalized_name' => 'bananas, raw',
+            'is_active' => true,
+        ]);
+
+        $bananaSource = new IngredientSource([
+            'source_name' => 'Bananas, raw',
+            'source_version' => DemoIngredientsData::USDA_SOURCE_VERSION,
+            'imported_at' => now(),
+        ]);
+        $bananaSource->ingredient_id = $banana->id;
+        $bananaSource->source = UsdaCatalogWriter::SOURCE;
+        $bananaSource->external_id = '173944';
+        $bananaSource->save();
+
+        $process = new Process(
+            [PHP_BINARY, base_path('artisan'), 'db:seed', '--class=DemoRecipeSeeder', '--force'],
+            base_path(),
+            $this->subprocessEnv('testing'),
+        );
+
+        $observedLockWait = false;
+
+        try {
+            // Simulate an in-flight admin deactivation holding the `ingredients` row lock.
+            DB::beginTransaction();
+            $lockedBanana = Ingredient::query()->lockForUpdate()->findOrFail($banana->id);
+            $lockedBanana->forceFill(['is_active' => false])->save();
+
+            $process->start();
+
+            $deadline = microtime(true) + 10.0;
+            while (microtime(true) < $deadline && $process->isRunning()) {
+                $waiting = DB::selectOne(
+                    'SELECT 1 AS blocked FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)) LIMIT 1'
+                );
+
+                if ($waiting !== null) {
+                    $observedLockWait = true;
+                    break;
+                }
+
+                usleep(50_000);
+            }
+
+            // Commit the deactivation while the seeder is blocked on the row lock.
+            DB::commit();
+            $process->wait();
+
+            $this->assertTrue(
+                $observedLockWait,
+                'Expected DemoRecipeSeeder to block on the PostgreSQL row lock for ingredients. Output: '.$process->getOutput().$process->getErrorOutput()
+            );
+            $this->assertNotSame(0, $process->getExitCode());
+            $this->assertStringContainsString('inactive', $process->getOutput().$process->getErrorOutput());
+
+            $banana->refresh();
+            $this->assertFalse($banana->is_active);
+            $this->assertDatabaseCount('recipes', 0);
+            $this->assertDatabaseCount('recipe_images', 0);
+
+            $filesAfter = $realDisk->allFiles('recipes');
+            $this->assertSame([], array_values(array_diff($filesAfter, $filesBefore)));
+        } finally {
+            if (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
+
+            if ($process->isRunning()) {
+                $process->stop(3);
+            }
+
+            $leftover = array_values(array_diff($realDisk->allFiles('recipes'), $filesBefore));
+            foreach ($leftover as $path) {
+                $realDisk->delete($path);
+            }
+        }
     }
 
     public function test_demo_seeder_reuses_active_usda_product_without_overwriting_nutrition_and_refuses_inactive_usda_product_for_new_recipes(): void

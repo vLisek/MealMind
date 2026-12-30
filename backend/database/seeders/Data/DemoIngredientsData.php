@@ -22,6 +22,8 @@ namespace Database\Seeders\Data;
  */
 final class DemoIngredientsData
 {
+    public const DEMO_SOURCE = 'mealmind_demo';
+
     public const USDA_SOURCE_VERSION = 'sr_legacy_2018-04';
 
     public const CONVERSION_SOURCE = 'usda_sr_legacy_2018-04_food_portion';
@@ -1317,8 +1319,8 @@ final class DemoIngredientsData
             // --- Manual catalog products for realistic incomplete nutrition & dietary cases ---
 
             'celery' => [
-                'name' => 'Seler naciowy ?wie?y',
-                'description' => '?wie?e ?odygi selera naciowego (USDA SR Legacy).',
+                'name' => 'Seler naciowy świeży',
+                'description' => 'Świeże łodygi selera naciowego (USDA SR Legacy).',
                 'usda_fdc_id' => '169988',
                 'usda_source_name' => 'Celery, raw',
                 'aliases' => [
