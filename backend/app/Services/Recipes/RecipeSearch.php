@@ -16,7 +16,8 @@ use Illuminate\Database\Eloquent\Builder;
  * user's cookbook (#47) and the public recipe catalog (#50).
  *
  * Every filter and sort executes in SQL before pagination with a deterministic
- * `id` tie-breaker.
+ * `id` tie-breaker, inside a single read-only MVCC snapshot so pagination
+ * totals, page items, and eager-loaded relations never mix versions.
  */
 final class RecipeSearch
 {
@@ -35,6 +36,7 @@ final class RecipeSearch
     public function __construct(
         private readonly IngredientNameNormalizer $normalizer,
         private readonly PublicRecipeDietaryFilter $dietaryFilter,
+        private readonly ReadSnapshot $snapshot,
     ) {}
 
     /**
@@ -43,15 +45,17 @@ final class RecipeSearch
      */
     public function paginateForOwner(User $owner, array $filters): LengthAwarePaginator
     {
-        $query = $this->baseQuery()
-            ->where('owner_type', RecipeOwnerType::User->value)
-            ->where('user_id', $owner->id);
+        return $this->snapshot->run(function () use ($owner, $filters): LengthAwarePaginator {
+            $query = $this->baseQuery()
+                ->where('owner_type', RecipeOwnerType::User->value)
+                ->where('user_id', $owner->id);
 
-        if (isset($filters['visibility'])) {
-            $query->where('visibility', RecipeVisibility::from((string) $filters['visibility'])->value);
-        }
+            if (isset($filters['visibility'])) {
+                $query->where('visibility', RecipeVisibility::from((string) $filters['visibility'])->value);
+            }
 
-        return $this->applyCommonFiltersAndPaginate($query, $filters);
+            return $this->applyCommonFiltersAndPaginate($query, $filters);
+        });
     }
 
     /**
@@ -62,14 +66,16 @@ final class RecipeSearch
      */
     public function paginateForPublic(array $filters): LengthAwarePaginator
     {
-        $query = $this->baseQuery()
-            ->where('visibility', RecipeVisibility::Public->value);
+        return $this->snapshot->run(function () use ($filters): LengthAwarePaginator {
+            $query = $this->baseQuery()
+                ->where('visibility', RecipeVisibility::Public->value);
 
-        if (isset($filters['diet'])) {
-            $this->dietaryFilter->apply($query, (string) $filters['diet']);
-        }
+            if (isset($filters['diet'])) {
+                $this->dietaryFilter->apply($query, (string) $filters['diet']);
+            }
 
-        return $this->applyCommonFiltersAndPaginate($query, $filters);
+            return $this->applyCommonFiltersAndPaginate($query, $filters);
+        });
     }
 
     /**

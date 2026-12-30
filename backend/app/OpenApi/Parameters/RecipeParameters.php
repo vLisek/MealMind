@@ -62,7 +62,7 @@ use OpenApi\Spec as OA;
     name: 'diet',
     in: 'query',
     required: false,
-    description: 'Filtrowanie publicznego katalogu według potwierdzonej zgodności z dietą (status present według reguł klasyfikatora #49; nieznana lub niekompletna zgodność wyklucza przepis).',
+    description: 'Filtrowanie publicznego katalogu według potwierdzonej zgodności z dietą — zwraca wyłącznie przepisy, dla których klasyfikacja wybranej diety według reguł #49 ma status present (w tym wynikający z implikacji bardziej restrykcyjnej diety, nawet jeśli bezpośrednia ocena diety była nieznana). Statusy absent oraz unknown wykluczają przepis.',
     schema: new OA\Schema(type: 'string', enum: ['vegan', 'vegetarian', 'pescatarian']),
     example: 'vegan'
 )]

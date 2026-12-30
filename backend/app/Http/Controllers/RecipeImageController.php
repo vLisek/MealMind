@@ -6,6 +6,7 @@ use App\Enums\RecipeVisibility;
 use App\Http\Requests\StoreRecipeImageRequest;
 use App\Http\Resources\RecipeImageResource;
 use App\Models\Recipe;
+use App\Services\Recipes\ReadSnapshot;
 use App\Services\Recipes\RecipeImageService;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\JsonResponse;
@@ -16,12 +17,23 @@ use Symfony\Component\HttpFoundation\Response;
 
 class RecipeImageController extends Controller
 {
-    public function show(Request $request, Recipe $recipe, RecipeImageService $images): Response
-    {
-        // Authorization MUST run before checking image existence or ETag/304.
-        Gate::forUser($request->user())->authorize('view', $recipe);
+    public function show(
+        Request $request,
+        int $recipe,
+        RecipeImageService $images,
+        ReadSnapshot $snapshot,
+    ): Response {
+        $loaded = $snapshot->run(function () use ($request, $recipe): Recipe {
+            $record = Recipe::query()->findOrFail($recipe);
+            // Authorization MUST run before checking image existence or ETag/304,
+            // and on the exact same snapshot as the `image` relation read.
+            Gate::forUser($request->user())->authorize('view', $record);
+            $record->load('image');
 
-        $image = $recipe->image;
+            return $record;
+        });
+
+        $image = $loaded->image;
 
         if ($image === null) {
             abort(404);
@@ -40,7 +52,7 @@ class RecipeImageController extends Controller
             'Vary' => 'Authorization',
         ];
 
-        if ($recipe->visibility === RecipeVisibility::Public) {
+        if ($loaded->visibility === RecipeVisibility::Public) {
             $etag = $images->etagFor($image);
             $headers['Cache-Control'] = 'no-cache';
             $headers['ETag'] = $etag;

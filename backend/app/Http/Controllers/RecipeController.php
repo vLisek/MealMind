@@ -15,6 +15,7 @@ use App\Http\Resources\RecipeResource;
 use App\Http\Resources\ScaledRecipeResource;
 use App\Models\Recipe;
 use App\Services\Dietary\RecipeDietaryQuery;
+use App\Services\Recipes\ReadSnapshot;
 use App\Services\Recipes\RecipeNutritionCalculator;
 use App\Services\Recipes\RecipeScaler;
 use App\Services\Recipes\RecipeSearch;
@@ -78,11 +79,28 @@ class RecipeController extends Controller
         ])->header('Cache-Control', 'no-store');
     }
 
-    public function show(Request $request, Recipe $recipe): JsonResponse
+    public function show(Request $request, int $recipe, ReadSnapshot $snapshot): JsonResponse
     {
-        Gate::forUser($request->user())->authorize('view', $recipe);
+        $loaded = $snapshot->run(function () use ($request, $recipe): Recipe {
+            $record = Recipe::query()->findOrFail($recipe);
+            Gate::forUser($request->user())->authorize('view', $record);
 
-        return $this->detailResponse($request, $recipe);
+            $record->load([
+                'category',
+                'tags',
+                'image',
+                'ingredients.ingredient',
+                'ingredients.unit',
+                'ingredients.normalizedUnit',
+                'steps',
+            ]);
+
+            return $record;
+        });
+
+        return response()->json([
+            'data' => (new RecipeDetailResource($loaded))->resolve($request),
+        ])->header('Cache-Control', 'no-store');
     }
 
     public function store(StoreRecipeRequest $request, RecipeService $recipes): JsonResponse
@@ -115,11 +133,9 @@ class RecipeController extends Controller
 
     public function scaled(
         ScaleRecipeRequest $request,
-        Recipe $recipe,
         RecipeScaler $scaler,
     ): JsonResponse {
-        $recipe->load(['ingredients.ingredient', 'ingredients.unit']);
-
+        $recipe = $request->recipe();
         $scaled = $scaler->scale($recipe, $request->targetServings());
 
         return response()->json([

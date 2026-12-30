@@ -3,7 +3,6 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Validator;
 
 abstract class RecipeServingsRequest extends FormRequest
@@ -12,12 +11,7 @@ abstract class RecipeServingsRequest extends FormRequest
 
     public const MAX_SERVINGS = 100;
 
-    public function authorize(): bool
-    {
-        Gate::forUser($this->user())->authorize('view', $this->route('recipe'));
-
-        return true;
-    }
+    abstract public function authorize(): bool;
 
     /**
      * @return array<string, mixed>

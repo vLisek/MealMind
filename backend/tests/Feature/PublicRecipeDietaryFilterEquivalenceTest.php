@@ -23,8 +23,9 @@ use Tests\TestCase;
 /**
  * Verifies exact equivalence between SQL-level `PublicRecipeDietaryFilter` (#50)
  * and `RecipeDietaryClassifier` (#49) across diet hierarchy, conflicts, meat
- * restrictions, undocumented legacy assessments, descriptive rows, inactive
- * products, and empty recipes.
+ * restrictions, undocumented legacy assessments (both positive and excluding),
+ * direct unknown with stricter documented inference, descriptive rows,
+ * inactive products, and empty recipes.
  */
 class PublicRecipeDietaryFilterEquivalenceTest extends TestCase
 {
@@ -67,13 +68,37 @@ class PublicRecipeDietaryFilterEquivalenceTest extends TestCase
         $pExplicitUnknown = Ingredient::factory()->create(['name' => 'Składnik nieznany']);
         $writer->write($pExplicitUnknown->id, $vegan->id, DietaryPropertyStatus::Unknown);
 
-        // Legacy undocumented rows (null source & unicode whitespace source)
+        // Documented vegan=present + explicit vegetarian=unknown: #49 infers vegetarian=present
+        // (with incomplete: true), so diet=vegetarian and diet=pescatarian MUST include it.
+        $pVeganDirectUnknownVeg = Ingredient::factory()->create(['name' => 'Wegańskie z unknown veg']);
+        $writer->write($pVeganDirectUnknownVeg->id, $vegan->id, DietaryPropertyStatus::Present, 'review:1');
+        $writer->write($pVeganDirectUnknownVeg->id, $vegetarian->id, DietaryPropertyStatus::Unknown);
+
+        // Legacy undocumented rows (null source & unicode whitespace source):
+        // both positive (present) AND excluding (absent / meat present) evidence without valid source
+        // must be ignored as `unknown` just like in IngredientDietaryClassifier (#49).
         $integrity = require database_path('migrations/2026_12_27_100100_enforce_dietary_assessment_integrity.php');
         $integrity->down();
         $pLegacyNullSource = Ingredient::factory()->create(['name' => 'Historyczny bez źródła']);
         IngredientDietaryProperty::factory()->for($pLegacyNullSource)->for($vegan)->present()->create(['source' => null]);
         $pLegacyBlankSource = Ingredient::factory()->create(['name' => 'Historyczny spacja']);
         IngredientDietaryProperty::factory()->for($pLegacyBlankSource)->for($vegan)->present()->create(['source' => "\u{00A0}"]);
+
+        $pLegacyAbsentVeg = Ingredient::factory()->create(['name' => 'Wegańskie z legacy absent veg']);
+        IngredientDietaryProperty::factory()->for($pLegacyAbsentVeg)->for($vegan)->present()->create(['source' => 'review:valid']);
+        IngredientDietaryProperty::factory()->for($pLegacyAbsentVeg)->for($vegetarian)->absent()->create(['source' => null]);
+
+        $pLegacyAbsentPesc = Ingredient::factory()->create(['name' => 'Wegańskie z legacy absent pesc']);
+        IngredientDietaryProperty::factory()->for($pLegacyAbsentPesc)->for($vegan)->present()->create(['source' => 'review:valid']);
+        IngredientDietaryProperty::factory()->for($pLegacyAbsentPesc)->for($pescatarian)->absent()->create(['source' => "\u{00A0}"]);
+
+        $pLegacyBeef = Ingredient::factory()->create(['name' => 'Wegańskie z legacy beef']);
+        IngredientDietaryProperty::factory()->for($pLegacyBeef)->for($vegan)->present()->create(['source' => 'review:valid']);
+        IngredientDietaryProperty::factory()->for($pLegacyBeef)->for($beef)->present()->create(['source' => null]);
+
+        $pLegacyPork = Ingredient::factory()->create(['name' => 'Wegetariańskie z legacy pork']);
+        IngredientDietaryProperty::factory()->for($pLegacyPork)->for($vegetarian)->present()->create(['source' => 'review:valid']);
+        IngredientDietaryProperty::factory()->for($pLegacyPork)->for($pork)->present()->create(['source' => "\u{00A0}"]);
         $integrity->up();
 
         // Conflicting diet evidence: vegan=present + vegetarian=absent (no pescatarian assessment)
@@ -124,38 +149,46 @@ class PublicRecipeDietaryFilterEquivalenceTest extends TestCase
 
         // 1. Pure vegan + inactive vegan (matches all 3 diets)
         $rVegan = $makeRecipe('Pure vegan', [$pVegan, $pInactiveVegan]);
-        // 2. Vegan + vegetarian (matches vegetarian, pescatarian)
+        // 2. Documented vegan=present with direct vegetarian=unknown (matches all 3 diets)
+        $rVeganUnknownVeg = $makeRecipe('Vegan with direct unknown veg', [$pVeganDirectUnknownVeg]);
+        // 3. Documented vegan=present with undocumented legacy excluding evidence (matches all 3 diets)
+        $rLegacyAbsentVeg = $makeRecipe('Legacy absent veg ignored', [$pLegacyAbsentVeg]);
+        $rLegacyAbsentPesc = $makeRecipe('Legacy absent pesc ignored', [$pLegacyAbsentPesc]);
+        $rLegacyBeef = $makeRecipe('Legacy beef ignored', [$pLegacyBeef]);
+        // 4. Documented vegetarian=present with undocumented legacy pork (matches vegetarian, pescatarian)
+        $rLegacyPork = $makeRecipe('Legacy pork ignored', [$pLegacyPork]);
+        // 5. Vegan + vegetarian (matches vegetarian, pescatarian)
         $rVegMix = $makeRecipe('Veg mix', [$pVegan, $pVegetarian, $pDairy]);
-        // 3. Vegan + pescatarian (matches only pescatarian)
+        // 6. Vegan + pescatarian (matches only pescatarian)
         $rPescMix = $makeRecipe('Pesc mix', [$pVegan, $pPescatarian]);
-        // 4. Empty recipe (matches none)
+        // 7. Empty recipe (matches none)
         $makeRecipe('Empty recipe', []);
-        // 5. Vegan + descriptive row (matches none)
+        // 8. Vegan + descriptive row (matches none)
         $makeRecipe('Vegan with descriptive', [$pVegan], withDescriptive: true);
-        // 6. Vegan + unassessed (matches none)
+        // 9. Vegan + unassessed (matches none)
         $makeRecipe('Vegan with unassessed', [$pVegan, $pUnassessed]);
-        // 7. Explicit unknown (matches none)
+        // 10. Explicit unknown (matches none)
         $makeRecipe('Explicit unknown', [$pExplicitUnknown]);
-        // 8. Legacy undocumented rows (matches none)
+        // 11. Legacy undocumented positive rows (matches none)
         $makeRecipe('Legacy null source', [$pLegacyNullSource]);
         $makeRecipe('Legacy blank source', [$pLegacyBlankSource]);
-        // 9. Conflict vegan=present + vegetarian=absent (matches none)
+        // 12. Conflict vegan=present + vegetarian=absent (matches none)
         $makeRecipe('Conflict vegan veg', [$pConflictVeganVeg]);
-        // 10. Conflict vegan/veg + uncontested pescatarian=present (matches pescatarian only)
+        // 13. Conflict vegan/veg + uncontested pescatarian=present (matches pescatarian only)
         $rConflictWithPesc = $makeRecipe('Conflict with direct pesc', [$pConflictVeganVegWithPesc]);
-        // 11. Conflict veg=present + pesc=absent (matches none)
+        // 14. Conflict veg=present + pesc=absent (matches none)
         $makeRecipe('Conflict veg pesc', [$pConflictVegPesc]);
-        // 12. Meat restrictions (matches none)
+        // 15. Documented meat restrictions (matches none)
         $makeRecipe('Beef conflict', [$pBeefConflict]);
         $makeRecipe('Pork dish', [$pPork]);
         $makeRecipe('Absent beef only', [$pNoBeefOnly]);
 
-        // 13. Misleading title & tag without product assessments (matches none)
+        // 16. Misleading title & tag without product assessments (matches none)
         $rMisleading = $makeRecipe('Wegańska zupa vegan', [$pUnassessed]);
         $veganTag = RecipeTag::factory()->create(['name' => 'Wegańskie', 'slug' => 'weganskie']);
         $rMisleading->tags()->attach($veganTag->id);
 
-        // 14. Private vegan recipe (must never appear in public catalog)
+        // 17. Private vegan recipe (must never appear in public catalog)
         $privateVegan = Recipe::factory()->private()->create(['title' => 'Private vegan']);
         RecipeIngredient::factory()->for($privateVegan)->for($pVegan)->for($gram)->create(['position' => 1]);
 
@@ -203,20 +236,27 @@ class PublicRecipeDietaryFilterEquivalenceTest extends TestCase
         }
 
         // Sanity checks on expected concrete winners
-        $this->assertSame(
-            [$rVegan->id],
-            array_column($this->getJson('/api/recipes/public?diet=vegan&per_page=50')->json('data.items'), 'id'),
-        );
+        $veganIds = array_column($this->getJson('/api/recipes/public?diet=vegan&per_page=50')->json('data.items'), 'id');
+        sort($veganIds);
+        $expectedVegan = [
+            $rVegan->id,
+            $rVeganUnknownVeg->id,
+            $rLegacyAbsentVeg->id,
+            $rLegacyAbsentPesc->id,
+            $rLegacyBeef->id,
+        ];
+        sort($expectedVegan);
+        $this->assertSame($expectedVegan, $veganIds);
 
         $vegIds = array_column($this->getJson('/api/recipes/public?diet=vegetarian&per_page=50')->json('data.items'), 'id');
         sort($vegIds);
-        $expectedVeg = [$rVegan->id, $rVegMix->id];
+        $expectedVeg = [...$expectedVegan, $rLegacyPork->id, $rVegMix->id];
         sort($expectedVeg);
         $this->assertSame($expectedVeg, $vegIds);
 
         $pescIds = array_column($this->getJson('/api/recipes/public?diet=pescatarian&per_page=50')->json('data.items'), 'id');
         sort($pescIds);
-        $expectedPesc = [$rVegan->id, $rVegMix->id, $rPescMix->id, $rConflictWithPesc->id];
+        $expectedPesc = [...$expectedVeg, $rPescMix->id, $rConflictWithPesc->id];
         sort($expectedPesc);
         $this->assertSame($expectedPesc, $pescIds);
 
