@@ -795,26 +795,33 @@ class DemoRecipeSeederTest extends TestCase
     private function makeIsolatedSeederProcess(string $isolatedRoot): Process
     {
         $script = <<<'PHP'
-require 'vendor/autoload.php';
-$app = require 'bootstrap/app.php';
-$kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
-$kernel->bootstrap();
+            require 'vendor/autoload.php';
+            $app = require 'bootstrap/app.php';
+            $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+            $kernel->bootstrap();
 
-config()->set('filesystems.disks.recipe_images.root', getenv('DEMO_TEST_IMAGES_ROOT'));
-Illuminate\Support\Facades\Storage::forgetDisk('recipe_images');
+            config()->set([
+                'recipes.image.disk' => 'recipe_images',
+                'filesystems.disks.recipe_images' => [
+                    'driver' => 'local',
+                    'root' => getenv('DEMO_TEST_IMAGES_ROOT'),
+                    'throw' => true,
+                ],
+            ]);
+            Illuminate\Support\Facades\Storage::forgetDisk('recipe_images');
 
-try {
-    $status = $kernel->call('db:seed', [
-        '--class' => Database\Seeders\DemoRecipeSeeder::class,
-        '--force' => true,
-    ]);
-    echo $kernel->output();
-    exit($status);
-} catch (Throwable $e) {
-    fwrite(STDERR, $e->getMessage().PHP_EOL);
-    exit(1);
-}
-PHP;
+            try {
+                $status = $kernel->call('db:seed', [
+                    '--class' => Database\Seeders\DemoRecipeSeeder::class,
+                    '--force' => true,
+                ]);
+                echo $kernel->output();
+                exit($status);
+            } catch (Throwable $e) {
+                fwrite(STDERR, $e->getMessage().PHP_EOL);
+                exit(1);
+            }
+            PHP;
 
         return new Process(
             [PHP_BINARY, '-r', $script],
