@@ -473,6 +473,240 @@ describe('Public Recipe Catalog (#50)', () => {
     });
   });
 
+  it('recovers catalog list, categories, and tags when session epoch changes mid-flight', async () => {
+    let adapterEpoch = 1;
+    let activeToken: string | null = 'token-user-a';
+
+    configureApiAuth({
+      getAccessToken: () => activeToken,
+      getSessionEpoch: () => adapterEpoch,
+      refreshAccessToken: async () => ({
+        ok: false,
+        error: { kind: 'api_error', message: 'Expired', status: 401, code: 'session_expired' },
+        sessionInvalidated: true,
+      }),
+    });
+
+    mockAuthState = {
+      isInitializing: false,
+      isAuthenticated: true,
+      user: USER_A,
+      sessionEpoch: 1,
+    };
+
+    const resolvers: Array<() => void> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+
+      // First batch (epoch 1) stays pending until logout bumps the session epoch
+      if (adapterEpoch === 1) {
+        return new Promise<Response>((resolve) => {
+          resolvers.push(() => {
+            if (url.includes('/recipe-categories')) {
+              resolve(jsonResponse({ data: { items: CATEGORIES } }));
+            } else if (url.includes('/recipes/public/tags')) {
+              resolve(jsonResponse({ data: { items: PUBLIC_TAGS } }));
+            } else {
+              resolve(
+                jsonResponse({
+                  data: {
+                    items: [PUBLIC_RECIPE],
+                    pagination: { page: 1, per_page: 12, total: 1, last_page: 1 },
+                  },
+                }),
+              );
+            }
+          });
+        });
+      }
+
+      if (url.includes('/recipe-categories')) {
+        return Promise.resolve(jsonResponse({ data: { items: CATEGORIES } }));
+      }
+      if (url.includes('/recipes/public/tags')) {
+        return Promise.resolve(jsonResponse({ data: { items: PUBLIC_TAGS } }));
+      }
+      if (url.includes('/recipes/public')) {
+        return Promise.resolve(
+          jsonResponse({
+            data: {
+              items: [PUBLIC_RECIPE],
+              pagination: { page: 1, per_page: 12, total: 1, last_page: 1 },
+            },
+          }),
+        );
+      }
+
+      return Promise.resolve(
+        jsonResponse({ error: { code: 'not_found', message: 'Not found' } }, 404),
+      );
+    });
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/catalog']}>
+        <Routes>
+          <Route path="/catalog" element={<PublicCatalogView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    // Wait until initial requests (categories, tags, list) are in flight
+    await waitFor(() => {
+      expect(resolvers.length).toBeGreaterThanOrEqual(3);
+    });
+
+    // Simulate logout in another tab while initial requests are still in flight
+    adapterEpoch = 2;
+    activeToken = null;
+    resolvers.forEach((resolve) => resolve());
+
+    mockAuthState = {
+      isInitializing: false,
+      isAuthenticated: false,
+      user: null,
+      sessionEpoch: 2,
+    };
+
+    rerender(
+      <MemoryRouter initialEntries={['/catalog']}>
+        <Routes>
+          <Route path="/catalog" element={<PublicCatalogView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    // Catalog, categories, and tags must recover and populate without hanging
+    expect(await screen.findByText('Owsianka z bananem')).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Śniadania' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '#Roślinne' })).toBeInTheDocument();
+  });
+
+  it('preserves unsaved search and max-time inputs when changing category, diet, tag, or sort', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+
+      if (url.includes('/recipe-categories')) {
+        return jsonResponse({ data: { items: CATEGORIES } });
+      }
+      if (url.includes('/recipes/public/tags')) {
+        return jsonResponse({ data: { items: PUBLIC_TAGS } });
+      }
+      if (url.includes('/recipes/public')) {
+        return jsonResponse({
+          data: {
+            items: [PUBLIC_RECIPE],
+            pagination: { page: 1, per_page: 12, total: 1, last_page: 1 },
+          },
+        });
+      }
+
+      return jsonResponse({ error: { code: 'not_found', message: 'Not found' } }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/catalog']}>
+        <Routes>
+          <Route
+            path="/catalog"
+            element={
+              <>
+                <PublicCatalogView />
+                <LocationSearchProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('Owsianka z bananem');
+    await screen.findByRole('option', { name: 'Śniadania' });
+
+    const searchInput = screen.getByLabelText('Szukaj po nazwie lub tagu') as HTMLInputElement;
+    const maxTimeInput = screen.getByLabelText('Maks. czas (min)') as HTMLInputElement;
+
+    fireEvent.change(searchInput, { target: { value: 'owsianka' } });
+    fireEvent.change(maxTimeInput, { target: { value: '20' } });
+
+    // Change selectors before clicking "Zastosuj"
+    fireEvent.change(screen.getByLabelText('Kategoria'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('Dieta'), { target: { value: 'vegan' } });
+    fireEvent.change(screen.getByLabelText('Sortowanie'), { target: { value: 'title:asc' } });
+    fireEvent.click(screen.getByRole('button', { name: '#Roślinne' }));
+
+    expect(searchInput.value).toBe('owsianka');
+    expect(maxTimeInput.value).toBe('20');
+
+    // Submitting applies both the preserved typed values and selected filters together
+    fireEvent.click(screen.getByRole('button', { name: 'Zastosuj' }));
+
+    await waitFor(() => {
+      const search = screen.getByTestId('location-search').textContent ?? '';
+      expect(search).toContain('q=owsianka');
+      expect(search).toContain('max_preparation_time=20');
+      expect(search).toContain('category_id=1');
+      expect(search).toContain('diet=vegan');
+      expect(search).toContain('tag=roslinne');
+      expect(search).toContain('sort=title');
+    });
+  });
+
+  it('allows navigating back from an out-of-range empty page while preserving active filters', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+
+      if (url.includes('/recipe-categories')) {
+        return jsonResponse({ data: { items: CATEGORIES } });
+      }
+      if (url.includes('/recipes/public/tags')) {
+        return jsonResponse({ data: { items: PUBLIC_TAGS } });
+      }
+      if (url.includes('/recipes/public') && url.includes('page=3')) {
+        return jsonResponse({
+          data: {
+            items: [],
+            pagination: { page: 3, per_page: 12, total: 14, last_page: 2 },
+          },
+        });
+      }
+      if (url.includes('/recipes/public') && url.includes('page=2')) {
+        return jsonResponse({
+          data: {
+            items: [PUBLIC_RECIPE],
+            pagination: { page: 2, per_page: 12, total: 14, last_page: 2 },
+          },
+        });
+      }
+
+      return jsonResponse({ error: { code: 'not_found', message: 'Not found' } }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/catalog?diet=vegan&page=3']}>
+        <Routes>
+          <Route
+            path="/catalog"
+            element={
+              <>
+                <PublicCatalogView />
+                <LocationSearchProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Brak przepisów na stronie 3')).toBeInTheDocument();
+    expect(screen.queryByText('Brak przepisów spełniających kryteria')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Przejdź do strony 2' }));
+
+    expect(await screen.findByText('Owsianka z bananem')).toBeInTheDocument();
+    expect(screen.getByTestId('location-search')).toHaveTextContent('diet=vegan&page=2');
+  });
+
   it('synchronizes portion scaling with nutrition, distinguishes zero from missing data, and shows guest dietary classification', async () => {
     const scaledTo3: ScaledRecipePayload = {
       recipe_id: 77,
@@ -573,6 +807,71 @@ describe('Public Recipe Catalog (#50)', () => {
     expect(await screen.findByText('150 g')).toBeInTheDocument();
     expect(await screen.findByText('Wybrane (3 porcje)')).toBeInTheDocument();
     expect(await screen.findByText('~ 600 kcal (częściowe)')).toBeInTheDocument();
+  });
+
+  it('keeps ingredients and nutrition synchronized while scaling is pending and when scaling fails', async () => {
+    let rejectOrResolveScale!: (response: Response) => void;
+    let scaleCalls = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+
+      if (url.endsWith('/recipes/77')) {
+        return Promise.resolve(jsonResponse({ data: PUBLIC_RECIPE }));
+      }
+      if (url.includes('/recipes/77/scaled?servings=3')) {
+        scaleCalls += 1;
+        return new Promise<Response>((resolve) => {
+          rejectOrResolveScale = resolve;
+        });
+      }
+      if (url.includes('/recipes/77/nutrition?servings=3')) {
+        return Promise.resolve(jsonResponse({ data: makeNutritionPayload(3) }));
+      }
+      if (url.includes('/recipes/77/nutrition')) {
+        return Promise.resolve(jsonResponse({ data: makeNutritionPayload(2) }));
+      }
+      if (url.includes('/recipes/77/dietary-classification')) {
+        return Promise.resolve(jsonResponse({ data: DIETARY_CLASSIFICATION }));
+      }
+
+      return Promise.resolve(
+        jsonResponse({ error: { code: 'not_found', message: 'Not found' } }, 404),
+      );
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/catalog/77']}>
+        <Routes>
+          <Route path="/catalog/:recipeId" element={<PublicRecipeDetailView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('100 g')).toBeInTheDocument();
+    expect(await screen.findByText('~ 400 kcal (częściowe)')).toBeInTheDocument();
+
+    // Change servings to 3: while scaling is in flight, neither ingredients nor nutrition show mismatched servings
+    fireEvent.click(screen.getByRole('button', { name: 'Zwiększ liczbę porcji' }));
+
+    expect(await screen.findByText('Przeliczanie składników…')).toBeInTheDocument();
+    expect(screen.getByText('Obliczanie wartości odżywczych…')).toBeInTheDocument();
+    expect(screen.queryByText('Wybrane (3 porcje)')).not.toBeInTheDocument();
+    expect(screen.queryByText('100 g')).not.toBeInTheDocument();
+
+    // Fail scaling request -> both ingredients and nutrition stay on base servings (2) without misleading preview hint
+    rejectOrResolveScale(jsonResponse({ error: { code: 'internal_error', message: 'Boom' } }, 500));
+
+    expect(await screen.findByText('100 g')).toBeInTheDocument();
+    expect(await screen.findByText('~ 400 kcal (częściowe)')).toBeInTheDocument();
+    expect(screen.queryByText('Wybrane (3 porcje)')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Podgląd dla 3 porcji/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Wyświetlane ilości składników i wartości odżywcze dotyczą bazowej liczby porcji \(2 porcje\)/i,
+      ),
+    ).toBeInTheDocument();
+    expect(scaleCalls).toBe(1);
   });
 
   it('shows personalized compatibility for authenticated users, clears it on logout, and isolates users', async () => {

@@ -38,11 +38,18 @@ Zasady uwierzytelniania opcjonalnego (`AuthenticateJwtOptional`):
   i klasyfikacji zwracają `Cache-Control: no-store` (z wyjątkiem publicznych zdjęć
   obsługujących `no-cache` + `ETag` po uprzedniej autoryzacji `RecipePolicy::view`).
 
-## 2. Zasady widoczności i ochrona danych
+## 2. Zasady widoczności, spójność migawki i ochrona danych
 
 - `GET /api/recipes/public` zawsze ogranicza wyniki w SQL do `visibility = 'public'`
   (zarówno przepisów użytkowników, jak i systemowych). Parametr `visibility` jest
   niedozwolony i zwraca `422 validation_failed`.
+- Odczyty listy publicznej (`RecipeSearch`), szczegółów (`RecipeController::show`),
+  skalowania (`ScaleRecipeRequest`), wartości odżywczych (#48), klasyfikacji (#49)
+  oraz zdjęcia (`RecipeImageController::show`) wykonują autoryzację, liczenie paginacji
+  i ładowanie powiązanych relacji w jednej transakcji PostgreSQL
+  `REPEATABLE READ, READ ONLY` (`ReadSnapshot`), dzięki czemu równoległe przełączenie
+  przepisu na prywatny z aktualizacją treści lub zdjęcia nie może ujawnić prywatnych
+  zmian w odpowiedzi odczytu autoryzowanego na wcześniejszej wersji.
 - Zmiana widoczności przepisu (`PATCH /api/recipes/{recipe}`) natychmiast odzwierciedla
   się w wynikach listy publicznej, licznikach paginacji, `GET /api/recipes/public/tags`,
   szczegółach, skalowaniu, wartościach odżywczych, klasyfikacji oraz dostępie do zdjęcia.
@@ -88,10 +95,14 @@ katalogu do pamięci PHP:
 - puste przepisy, składniki opisowe (`ingredient_id IS NULL`), brakujące oceny,
   oceny o statusie `unknown`, oceny historyczne bez wiarygodnego źródła (`source`)
   oraz sprzeczne dowody dietetyczne (w tym ograniczenia mięsne `beef`/`pork`)
-  wykluczają przepis;
+  nie mogą potwierdzić zgodności; podobnie historyczne oceny wykluczające bez
+  wiarygodnego źródła są traktowane jako `unknown` i nie obalają udokumentowanej
+  zgodności;
 - uwzględniana jest hierarchia diet (`vegan` implikuje `vegetarian` i `pescatarian`,
   `vegetarian` implikuje `pescatarian`), o ile nie zachodzi konflikt z oceną `absent`
-  na luźniejszej diecie lub z obecnością mięsa;
+  na luźniejszej diecie lub z obecnością mięsa — dlatego udokumentowane `vegan=present`
+  przy bezpośrednim `vegetarian=unknown` daje wynik `status = present` dla `vegetarian`
+  (nawet przy `incomplete = true`) i jest uwzględniane przez filtr `diet=vegetarian`;
 - `omnivore` i `flexitarian` nie są obsługiwane jako filtr twardy (`422`);
 - nazwy i tagi przepisów nigdy nie stanowią dowodu zgodności z dietą.
 
@@ -103,7 +114,8 @@ moduły #46, #48 i #49 bez powielania obliczeń po stronie frontendu:
 - **Skalowanie i wartości odżywcze:** zmiana liczby porcji (zakres `1–100`) wspólnie
   aktualizuje żądania `GET /api/recipes/{recipe}/scaled?servings=N` oraz
   `GET /api/recipes/{recipe}/nutrition?servings=N`. Oryginalny przepis w bazie nie ulega
-  modyfikacji.
+  modyfikacji. Podczas przeliczania obie sekcje prezentują stan ładowania, a w przypadku
+  błędu skalowania spójnie pozostają na bazowej liczbie porcji.
 - **Statusy odżywcze:**
   - `complete` — pełny wkład wszystkich składników;
   - `partial` — wartości oznaczone jako częściowe wraz z listą przyczyn niekompletności
@@ -125,6 +137,8 @@ moduły #46, #48 i #49 bez powielania obliczeń po stronie frontendu:
 - Książka kucharska użytkownika pozostaje rozdzielona pod `/recipes` i `/recipes/:recipeId`.
 - Stan wyszukiwania, filtrów, sortowania i paginacji jest przechowywany w parametrach
   adresu URL, dzięki czemu powrót ze szczegółów przepisu przywraca poprzedni widok katalogu.
+  Wejście na stronę przekraczającą aktualne `last_page` przy `total > 0` wyświetla dedykowany
+  komunikat z możliwością przejścia na ostatnią dostępną stronę przy zachowaniu filtrów.
 - Katalog i książka kucharska współdzielą komponenty `RecipeCard`, `RecipeImage`,
   `RecipeNutritionPanel`, `RecipeDietaryPanel`, `RecipeCompatibilityPanel` oraz wspólny
   widok `RecipeDetailView` (z przygotowanym slotem `reviewsSlot` pod #53).

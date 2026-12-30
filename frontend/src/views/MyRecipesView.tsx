@@ -39,9 +39,12 @@ export function MyRecipesView() {
 
   const query = useMemo(() => parseRecipeListParams(searchParams), [searchParams]);
   const queryKey = searchParams.toString();
+  const urlSearchValue = query.q ?? '';
+  const urlMaxTimeValue =
+    query.max_preparation_time !== undefined ? String(query.max_preparation_time) : '';
 
-  const [draftSearch, setDraftSearch] = useState<{ key: string; value: string } | null>(null);
-  const [draftMaxTime, setDraftMaxTime] = useState<{ key: string; value: string } | null>(null);
+  const [draftSearch, setDraftSearch] = useState<{ base: string; value: string } | null>(null);
+  const [draftMaxTime, setDraftMaxTime] = useState<{ base: string; value: string } | null>(null);
   const [filterError, setFilterError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
@@ -52,13 +55,9 @@ export function MyRecipesView() {
     error: string | null;
   } | null>(null);
 
-  const searchInput = draftSearch?.key === queryKey ? draftSearch.value : (query.q ?? '');
+  const searchInput = draftSearch?.base === urlSearchValue ? draftSearch.value : urlSearchValue;
   const maxTimeInput =
-    draftMaxTime?.key === queryKey
-      ? draftMaxTime.value
-      : query.max_preparation_time !== undefined
-        ? String(query.max_preparation_time)
-        : '';
+    draftMaxTime?.base === urlMaxTimeValue ? draftMaxTime.value : urlMaxTimeValue;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -126,6 +125,13 @@ export function MyRecipesView() {
     query.max_preparation_time !== undefined,
   );
 
+  const isPageOutOfRange = Boolean(
+    payload &&
+    payload.items.length === 0 &&
+    payload.pagination.total > 0 &&
+    payload.pagination.page > payload.pagination.last_page,
+  );
+
   const updateQuery = (patch: Partial<RecipeListQuery>, resetPage = true) => {
     const next: RecipeListQuery = {
       ...query,
@@ -154,6 +160,8 @@ export function MyRecipesView() {
       }
     }
 
+    setDraftSearch(null);
+    setDraftMaxTime(null);
     updateQuery({
       q: searchInput.trim() || undefined,
       max_preparation_time: parsedTime,
@@ -218,7 +226,9 @@ export function MyRecipesView() {
                   placeholder="Np. naleśniki, szybkie…"
                   maxLength={100}
                   value={searchInput}
-                  onChange={(event) => setDraftSearch({ key: queryKey, value: event.target.value })}
+                  onChange={(event) =>
+                    setDraftSearch({ base: urlSearchValue, value: event.target.value })
+                  }
                 />
               )}
             </FormField>
@@ -278,7 +288,7 @@ export function MyRecipesView() {
                 invalid={invalid}
                 aria-describedby={describedBy}
                 onChange={(event) => {
-                  setDraftMaxTime({ key: queryKey, value: event.target.value });
+                  setDraftMaxTime({ base: urlMaxTimeValue, value: event.target.value });
                   setFilterError(null);
                 }}
               />
@@ -343,6 +353,50 @@ export function MyRecipesView() {
           actionLabel="Spróbuj ponownie"
           onAction={() => setReloadNonce((n) => n + 1)}
         />
+      ) : isPageOutOfRange && payload ? (
+        <>
+          <EmptyState
+            title={`Brak przepisów na stronie ${payload.pagination.page}`}
+            description={`Dla wybranych kryteriów znaleziono przepisów: ${payload.pagination.total} (dostępnych stron: ${payload.pagination.last_page}).`}
+            action={
+              <div className="catalog-actions">
+                <Button
+                  variant="primary"
+                  onClick={() => updateQuery({ page: payload.pagination.last_page }, false)}
+                >
+                  Przejdź do strony {payload.pagination.last_page}
+                </Button>
+                {hasActiveFilters && (
+                  <Button variant="secondary" onClick={handleClearFilters}>
+                    Wyczyść filtry
+                  </Button>
+                )}
+              </div>
+            }
+          />
+
+          <nav className="catalog-pagination" aria-label="Paginacja listy przepisów">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={payload.pagination.page <= 1}
+              onClick={() =>
+                updateQuery(
+                  { page: Math.min(payload.pagination.page - 1, payload.pagination.last_page) },
+                  false,
+                )
+              }
+            >
+              Poprzednia
+            </Button>
+            <span className="catalog-summary">
+              Strona {payload.pagination.page} z {payload.pagination.last_page}
+            </span>
+            <Button variant="secondary" size="sm" disabled>
+              Następna
+            </Button>
+          </nav>
+        </>
       ) : !payload || payload.items.length === 0 ? (
         hasActiveFilters ? (
           <EmptyState

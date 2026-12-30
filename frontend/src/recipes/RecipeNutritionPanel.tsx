@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useOptionalAuth } from '../auth';
 import { getApiErrorMessage } from '../auth/errorMessages';
 import { Alert, Button, Card, LoadingState } from '../components/ui';
 import { getRecipeNutrition } from '../services/recipesApi';
@@ -19,6 +20,8 @@ export interface RecipeNutritionPanelProps {
   recipeId: number;
   baseServings: number | null;
   targetServings: number | null;
+  /** When true, holds display in loading state while ingredient scaling resolves. */
+  waitingForScaling?: boolean;
 }
 
 function statusBadgeClass(status: RecipeNutritionStatus): string {
@@ -57,7 +60,9 @@ export function RecipeNutritionPanel({
   recipeId,
   baseServings,
   targetServings,
+  waitingForScaling = false,
 }: RecipeNutritionPanelProps) {
+  const auth = useOptionalAuth();
   const [reloadNonce, setReloadNonce] = useState(0);
   const [state, setState] = useState<{
     key: string;
@@ -65,10 +70,16 @@ export function RecipeNutritionPanel({
     error: string | null;
   } | null>(null);
 
+  const isAuthInitializing = auth?.isInitializing ?? false;
+  const authScopeKey = auth ? `${auth.sessionEpoch}:${auth.user?.id ?? 'guest'}` : 'standalone';
   const effectiveServings = baseServings !== null ? (targetServings ?? baseServings) : undefined;
-  const requestKey = `${recipeId}|${effectiveServings ?? 'base'}|${reloadNonce}`;
+  const requestKey = `${recipeId}|${effectiveServings ?? 'base'}|${authScopeKey}|${reloadNonce}`;
 
   useEffect(() => {
+    if (isAuthInitializing || waitingForScaling) {
+      return;
+    }
+
     const controller = new AbortController();
     let active = true;
 
@@ -103,11 +114,11 @@ export function RecipeNutritionPanel({
       active = false;
       controller.abort();
     };
-  }, [effectiveServings, recipeId, requestKey]);
+  }, [effectiveServings, isAuthInitializing, recipeId, requestKey, waitingForScaling]);
 
-  const isLoading = !state || state.key !== requestKey;
-  const payload = state?.key === requestKey ? state.payload : null;
-  const error = state?.key === requestKey ? state.error : null;
+  const isLoading = isAuthInitializing || waitingForScaling || !state || state.key !== requestKey;
+  const payload = !waitingForScaling && state?.key === requestKey ? state.payload : null;
+  const error = !waitingForScaling && state?.key === requestKey ? state.error : null;
 
   const columns: BreakdownColumn[] = payload
     ? [

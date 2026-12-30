@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useOptionalAuth } from '../auth';
 import { getApiErrorMessage } from '../auth/errorMessages';
 import { Alert, Button, Card, LoadingState } from '../components/ui';
 import { getRecipeDietaryClassification } from '../services/recipesApi';
@@ -99,6 +100,7 @@ function PropertyRow({
 }
 
 export function RecipeDietaryPanel({ recipeId, ingredientNamesById }: RecipeDietaryPanelProps) {
+  const auth = useOptionalAuth();
   const [reloadNonce, setReloadNonce] = useState(0);
   const [showAllUnknownAllergens, setShowAllUnknownAllergens] = useState(false);
   const [state, setState] = useState<{
@@ -107,9 +109,15 @@ export function RecipeDietaryPanel({ recipeId, ingredientNamesById }: RecipeDiet
     error: string | null;
   } | null>(null);
 
-  const requestKey = `${recipeId}|${reloadNonce}`;
+  const isAuthInitializing = auth?.isInitializing ?? false;
+  const authScopeKey = auth ? `${auth.sessionEpoch}:${auth.user?.id ?? 'guest'}` : 'standalone';
+  const requestKey = `${recipeId}|${authScopeKey}|${reloadNonce}`;
 
   useEffect(() => {
+    if (isAuthInitializing) {
+      return;
+    }
+
     const controller = new AbortController();
     let active = true;
 
@@ -144,9 +152,9 @@ export function RecipeDietaryPanel({ recipeId, ingredientNamesById }: RecipeDiet
       active = false;
       controller.abort();
     };
-  }, [recipeId, requestKey]);
+  }, [isAuthInitializing, recipeId, requestKey]);
 
-  const isLoading = !state || state.key !== requestKey;
+  const isLoading = isAuthInitializing || !state || state.key !== requestKey;
   const payload = state?.key === requestKey ? state.payload : null;
   const error = state?.key === requestKey ? state.error : null;
 

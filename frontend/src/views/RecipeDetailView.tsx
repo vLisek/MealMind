@@ -62,6 +62,7 @@ export function RecipeDetailView({ mode = 'cookbook', reviewsSlot }: RecipeDetai
   const authScopeKey = auth ? `${auth.sessionEpoch}:${auth.user?.id ?? 'guest'}` : 'standalone';
 
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [scaleReloadNonce, setScaleReloadNonce] = useState(0);
   const [detailState, setDetailState] = useState<{
     key: string;
     recipe: RecipeDetail | null;
@@ -144,7 +145,7 @@ export function RecipeDetailView({ mode = 'cookbook', reviewsSlot }: RecipeDetai
 
   const scaleKey =
     shouldFetchScaled && recipe && activeTargetServings !== null
-      ? `${recipe.id}:${activeTargetServings}:${authScopeKey}`
+      ? `${recipe.id}:${activeTargetServings}:${authScopeKey}:${scaleReloadNonce}`
       : null;
 
   useEffect(() => {
@@ -255,6 +256,15 @@ export function RecipeDetailView({ mode = 'cookbook', reviewsSlot }: RecipeDetai
   const isScaling = Boolean(scaleKey && (!scaledState || scaledState.key !== scaleKey));
   const scaledPayload = scaleKey && scaledState?.key === scaleKey ? scaledState.payload : null;
   const scalingError = scaleKey && scaledState?.key === scaleKey ? scaledState.error : null;
+
+  // Keep ingredients and nutrition strictly synchronized on the same confirmed
+  // serving count: while scaling is in flight both show loading; on scaling
+  // error both stay on baseServings rather than mixing base and target counts.
+  const confirmedServings = shouldFetchScaled
+    ? scaledPayload
+      ? scaledPayload.target_servings
+      : baseServings
+    : baseServings;
 
   const setTargetServings = (nextValue: number) => {
     const clamped = Math.min(MAX_SERVINGS, Math.max(MIN_SERVINGS, nextValue));
@@ -499,15 +509,42 @@ export function RecipeDetailView({ mode = 'cookbook', reviewsSlot }: RecipeDetai
                 </p>
               )}
 
-              {activeTargetServings !== baseServings && !servingsInputError && (
+              {isScaling && !servingsInputError && (
                 <p className="recipe-scaler__hint">
-                  {isScaling
-                    ? 'Przeliczanie ilości składników…'
-                    : `Podgląd dla ${formatServings(activeTargetServings)} (oryginalny przepis dla ${formatServings(baseServings)} pozostaje bez zmian).`}
+                  Przeliczanie ilości składników dla {formatServings(activeTargetServings)}…
                 </p>
               )}
 
-              {scalingError && <Alert variant="error">{scalingError}</Alert>}
+              {!isScaling &&
+                !scalingError &&
+                !servingsInputError &&
+                scaledPayload !== null &&
+                confirmedServings !== null &&
+                confirmedServings !== baseServings && (
+                  <p className="recipe-scaler__hint">
+                    Podgląd dla {formatServings(confirmedServings)} (oryginalny przepis dla{' '}
+                    {formatServings(baseServings)} pozostaje bez zmian).
+                  </p>
+                )}
+
+              {scalingError && (
+                <Alert
+                  variant="error"
+                  actions={
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setScaleReloadNonce((n) => n + 1)}
+                    >
+                      Spróbuj ponownie
+                    </Button>
+                  }
+                >
+                  {scalingError} Wyświetlane ilości składników i wartości odżywcze dotyczą bazowej
+                  liczby porcji ({formatServings(baseServings)}).
+                </Alert>
+              )}
             </div>
           ) : (
             <p className="catalog-summary">
@@ -515,7 +552,13 @@ export function RecipeDetailView({ mode = 'cookbook', reviewsSlot }: RecipeDetai
             </p>
           )}
 
-          {displayedIngredients.length === 0 ? (
+          {isScaling ? (
+            <LoadingState
+              size="sm"
+              title="Przeliczanie składników…"
+              description={`Pobieranie przeskalowanych ilości dla ${formatServings(activeTargetServings)}.`}
+            />
+          ) : displayedIngredients.length === 0 ? (
             <p className="catalog-summary">Ten przepis nie ma jeszcze zapisanych składników.</p>
           ) : (
             <ul className="recipe-ingredients-list">
@@ -572,7 +615,8 @@ export function RecipeDetailView({ mode = 'cookbook', reviewsSlot }: RecipeDetai
       <RecipeNutritionPanel
         recipeId={recipe.id}
         baseServings={baseServings}
-        targetServings={activeTargetServings}
+        targetServings={confirmedServings}
+        waitingForScaling={isScaling}
       />
 
       <div className="recipe-detail__insights">
