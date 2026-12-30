@@ -14,4 +14,9 @@ return [
             'image/webp',
         ],
     ],
+    'demo' => [
+        // Password for local/testing demo accounts created by DemoRecipeSeeder.
+        // Never commit real passwords to the repository.
+        'seed_password' => env('DEMO_SEED_PASSWORD'),
+    ],
 ];

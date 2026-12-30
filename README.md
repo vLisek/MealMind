@@ -20,6 +20,7 @@ Projekt łączy klasyczne funkcjonalności aplikacji internetowej z uczeniem mas
 
 - **Katalog produktów i dane żywieniowe (#45):** centralny katalog z nazwami alternatywnymi i wartościami na 100 g, powtarzalny import USDA FoodData Central SR Legacy, API z wyszukiwaniem i filtrami oraz panel administratora `/admin/ingredients`. Szczegóły: [docs/ingredient-catalog.md](docs/ingredient-catalog.md).
 - **Jednostki, konwersja i skalowanie (#46):** słownik jednostek z oznaczeniami PL/EN, serwis konwersji korzystający z gęstości i przeliczników produktów oraz skalowanie składników względem liczby porcji (backend, bez endpointów i UI). Szczegóły: [docs/unit-conversion.md](docs/unit-conversion.md).
+- **Zbiór przepisów demonstracyjnych (#51):** powtarzalny seeder `DemoRecipeSeeder` z 24 ręcznie opracowanymi przepisami (20 publicznych i 4 prywatne), 60 produktami (59 opartymi na USDA SR Legacy sr_legacy_2018-04 oraz 1 produktem ręcznym dla przypadków niekompletnych), udokumentowaną klasyfikacją dietetyczną i 16 lokalnymi zdjęciami WebP. Szczegóły: [docs/demo-dataset.md](docs/demo-dataset.md).
 
 ## Planowane funkcjonalności
 
@@ -284,6 +285,7 @@ Szczegółowe informacje znajdują się w [dokumentacji bazy danych](docs/databa
 - [Dokumentacja OpenAPI i Swagger UI](docs/openapi.md)
 - [Raport weryfikacji środowiska deweloperskiego (M01)](docs/development-environment-verification.md)
 - [Raport weryfikacji Core & Security (M02)](docs/core-security-verification.md)
+- [Zbiór przepisów demonstracyjnych (#51)](docs/demo-dataset.md)
 
 ## Continuous Integration
 
