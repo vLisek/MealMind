@@ -30,7 +30,9 @@ use Database\Seeders\DemoRecipeSeeder;
 use Database\Seeders\DietaryPropertySeeder;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Mockery;
 use RuntimeException;
 use Symfony\Component\Process\Process;
@@ -443,10 +445,12 @@ class DemoRecipeSeederTest extends TestCase
 
     public function test_demo_seeder_blocks_on_in_flight_deactivation_and_aborts_atomically_when_committed(): void
     {
-        // Subprocess uses the real recipe_images disk.
-        Storage::forgetDisk('recipe_images');
-        $realDisk = Storage::disk('recipe_images');
-        $filesBefore = $realDisk->allFiles('recipes');
+        $isolatedRoot = $this->createIsolatedImagesDirectory();
+        $isolatedDisk = Storage::build([
+            'driver' => 'local',
+            'root' => $isolatedRoot,
+            'throw' => true,
+        ]);
 
         $banana = Ingredient::query()->create([
             'name' => 'Bananas, raw',
@@ -464,12 +468,7 @@ class DemoRecipeSeederTest extends TestCase
         $bananaSource->external_id = '173944';
         $bananaSource->save();
 
-        $process = new Process(
-            [PHP_BINARY, base_path('artisan'), 'db:seed', '--class=DemoRecipeSeeder', '--force'],
-            base_path(),
-            $this->subprocessEnv('testing'),
-        );
-
+        $process = $this->makeIsolatedSeederProcess($isolatedRoot);
         $observedLockWait = false;
 
         try {
@@ -509,9 +508,7 @@ class DemoRecipeSeederTest extends TestCase
             $this->assertFalse($banana->is_active);
             $this->assertDatabaseCount('recipes', 0);
             $this->assertDatabaseCount('recipe_images', 0);
-
-            $filesAfter = $realDisk->allFiles('recipes');
-            $this->assertSame([], array_values(array_diff($filesAfter, $filesBefore)));
+            $this->assertSame([], $isolatedDisk->allFiles('recipes'));
         } finally {
             if (DB::transactionLevel() > 0) {
                 DB::rollBack();
@@ -521,10 +518,7 @@ class DemoRecipeSeederTest extends TestCase
                 $process->stop(3);
             }
 
-            $leftover = array_values(array_diff($realDisk->allFiles('recipes'), $filesBefore));
-            foreach ($leftover as $path) {
-                $realDisk->delete($path);
-            }
+            File::deleteDirectory($isolatedRoot);
         }
     }
 
@@ -650,19 +644,15 @@ class DemoRecipeSeederTest extends TestCase
 
     public function test_concurrent_demo_seeder_executions_do_not_duplicate_recipes_or_images(): void
     {
-        // Subprocesses write to the real configured `recipe_images` disk, not the parent's Storage::fake().
-        Storage::forgetDisk('recipe_images');
+        $isolatedRoot = $this->createIsolatedImagesDirectory();
+        $isolatedDisk = Storage::build([
+            'driver' => 'local',
+            'root' => $isolatedRoot,
+            'throw' => true,
+        ]);
 
-        $realDisk = Storage::disk('recipe_images');
-        $filesBefore = $realDisk->allFiles('recipes');
-
-        $env = $this->subprocessEnv('testing');
-        $cmd = [PHP_BINARY, base_path('artisan'), 'db:seed', '--class=DemoRecipeSeeder', '--force'];
-
-        $first = new Process($cmd, base_path(), $env);
-        $second = new Process($cmd, base_path(), $env);
-
-        $newFiles = [];
+        $first = $this->makeIsolatedSeederProcess($isolatedRoot);
+        $second = $this->makeIsolatedSeederProcess($isolatedRoot);
 
         try {
             $first->start();
@@ -681,18 +671,22 @@ class DemoRecipeSeederTest extends TestCase
 
             $images = RecipeImage::query()->get();
             $this->assertCount(16, $images);
-
-            $filesAfter = $realDisk->allFiles('recipes');
-            $newFiles = array_values(array_diff($filesAfter, $filesBefore));
-            $this->assertCount(16, $newFiles);
+            $this->assertCount(16, $isolatedDisk->allFiles('recipes'));
 
             foreach ($images as $image) {
-                $this->assertTrue($realDisk->exists($image->path));
+                $this->assertSame('recipe_images', $image->disk);
+                $this->assertTrue($isolatedDisk->exists($image->path));
             }
         } finally {
-            foreach ($newFiles as $path) {
-                $realDisk->delete($path);
+            if ($first->isRunning()) {
+                $first->stop(3);
             }
+
+            if ($second->isRunning()) {
+                $second->stop(3);
+            }
+
+            File::deleteDirectory($isolatedRoot);
         }
     }
 
@@ -780,6 +774,55 @@ class DemoRecipeSeederTest extends TestCase
         $this->getJson("/api/recipes/{$oatsRecipe->id}/dietary-classification")->assertOk();
         $this->withHeaders($annaHeaders)->getJson("/api/recipes/{$oatsRecipe->id}/compatibility")->assertOk();
         $this->withHeaders($marekHeaders)->getJson("/api/recipes/{$breadSalmon->id}/compatibility")->assertOk();
+    }
+
+    private function createIsolatedImagesDirectory(): string
+    {
+        $path = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR)
+            .DIRECTORY_SEPARATOR
+            .'mealmind-demo-seeder-'.Str::uuid()->toString();
+
+        File::makeDirectory($path, 0777, true);
+
+        return $path;
+    }
+
+    /**
+     * Runs `DemoRecipeSeeder` in a separate PHP process with its own PostgreSQL
+     * connection while pointing the `recipe_images` disk to an isolated temporary
+     * directory so the test never reads or deletes shared application files.
+     */
+    private function makeIsolatedSeederProcess(string $isolatedRoot): Process
+    {
+        $script = <<<'PHP'
+require 'vendor/autoload.php';
+$app = require 'bootstrap/app.php';
+$kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+$kernel->bootstrap();
+
+config()->set('filesystems.disks.recipe_images.root', getenv('DEMO_TEST_IMAGES_ROOT'));
+Illuminate\Support\Facades\Storage::forgetDisk('recipe_images');
+
+try {
+    $status = $kernel->call('db:seed', [
+        '--class' => Database\Seeders\DemoRecipeSeeder::class,
+        '--force' => true,
+    ]);
+    echo $kernel->output();
+    exit($status);
+} catch (Throwable $e) {
+    fwrite(STDERR, $e->getMessage().PHP_EOL);
+    exit(1);
+}
+PHP;
+
+        return new Process(
+            [PHP_BINARY, '-r', $script],
+            base_path(),
+            array_merge($this->subprocessEnv('testing'), [
+                'DEMO_TEST_IMAGES_ROOT' => $isolatedRoot,
+            ]),
+        );
     }
 
     /**
