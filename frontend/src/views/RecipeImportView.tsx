@@ -123,8 +123,10 @@ function RecipeImportScreen() {
       {search.phase === 'done' && search.items.length > 0 && (
         <ul className="recipe-import__results" aria-label="Wyniki wyszukiwania">
           {search.items.map((item) => {
-            const isPending =
-              importState.phase === 'timed_out' && importState.externalId === item.external_id;
+            // After the time limit the task may still run, and its id is the only
+            // thing that lets the user check it, so no other import may replace it.
+            const importBlocked =
+              importState.phase === 'running' || importState.phase === 'timed_out';
             const copyId = imported[item.external_id] ?? item.my_recipe_id;
 
             return (
@@ -160,7 +162,7 @@ function RecipeImportScreen() {
                         variant="primary"
                         size="sm"
                         aria-label={`Importuj: ${item.title}`}
-                        disabled={importState.phase === 'running' || isPending}
+                        disabled={importBlocked}
                         onClick={() => {
                           setImportTitle(item.title);
                           start(item.external_id);

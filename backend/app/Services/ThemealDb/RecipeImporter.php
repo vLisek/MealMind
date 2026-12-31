@@ -9,6 +9,7 @@ use App\Models\Recipe;
 use App\Models\RecipeCategory;
 use App\Models\RecipeIngredient;
 use App\Models\Unit;
+use App\Services\Recipes\RecipeImageService;
 use App\Services\Recipes\RecipeTagResolver;
 use App\Services\Units\RecipeIngredientNormalizer;
 use Database\Seeders\RecipeCategorySeeder;
@@ -37,6 +38,7 @@ class RecipeImporter
         private readonly CountableIngredients $countable,
         private readonly RecipeIngredientNormalizer $normalizer,
         private readonly RecipeTagResolver $tags,
+        private readonly RecipeImageService $images,
     ) {}
 
     public function findCatalog(string $externalId): ?Recipe
@@ -53,7 +55,9 @@ class RecipeImporter
      */
     public function import(MealData $meal, bool $refresh = false): array
     {
-        return DB::transaction(function () use ($meal, $refresh): array {
+        $stale = null;
+
+        $result = DB::transaction(function () use ($meal, $refresh, &$stale): array {
             DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ["themealdb:{$meal->externalId}"]);
 
             $recipe = $this->findCatalog($meal->externalId);
@@ -71,6 +75,9 @@ class RecipeImporter
                 $recipe->external_id = $meal->externalId;
                 $recipe->visibility = RecipeVisibility::Public;
             } else {
+                // The copier holds a shared lock on this row, so a copy is made
+                // either before this refresh or after it has committed.
+                $recipe = Recipe::query()->lockForUpdate()->findOrFail($recipe->id);
                 $recipe->ingredients()->delete();
                 $recipe->steps()->delete();
             }
@@ -95,6 +102,10 @@ class RecipeImporter
             $recipe->save();
             $recipe->touch();
 
+            if ($outcome === self::UPDATED) {
+                $stale = $this->detachOutdatedPicture($recipe, $meal);
+            }
+
             $this->saveIngredients($recipe, $meal->ingredients);
 
             foreach ($meal->steps as $index => $instruction) {
@@ -105,6 +116,34 @@ class RecipeImporter
 
             return ['recipe' => $recipe->refresh(), 'outcome' => $outcome];
         });
+
+        // Only after the commit: until then a reader may still see the record.
+        if ($stale !== null) {
+            $this->images->deleteFileQuietly($stale['disk'], $stale['path']);
+        }
+
+        return $result;
+    }
+
+    /**
+     * A picture that no longer matches the refreshed source URL or Creative
+     * Commons declaration is unlinked in the same transaction as the metadata,
+     * so a copy never combines the old picture with the new metadata. The
+     * recipe may stay without a picture until the download finishes.
+     *
+     * @return array{disk: string, path: string}|null
+     */
+    private function detachOutdatedPicture(Recipe $locked, MealData $meal): ?array
+    {
+        $image = $locked->image()->first();
+
+        if ($image !== null
+            && $image->source_url === $meal->imageUrl
+            && ($image->license !== null) === $meal->creativeCommons) {
+            return null;
+        }
+
+        return $this->images->detach($locked);
     }
 
     /**

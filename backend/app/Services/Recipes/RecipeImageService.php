@@ -168,6 +168,32 @@ final class RecipeImageService
     }
 
     /**
+     * Unlinks the recipe's picture inside the caller's transaction, which must
+     * hold the lock on the recipe row. The file stays: delete it with
+     * `deleteFileQuietly()` once that transaction has committed, so no reader
+     * is left with a record that points at a missing file.
+     *
+     * @return array{disk: string, path: string}|null the file to remove, null without a picture
+     */
+    public function detach(Recipe $lockedRecipe): ?array
+    {
+        $existing = RecipeImage::query()
+            ->where('recipe_id', $lockedRecipe->id)
+            ->lockForUpdate()
+            ->first();
+
+        if ($existing === null) {
+            return null;
+        }
+
+        $file = ['disk' => $existing->disk, 'path' => $existing->path];
+
+        $existing->delete();
+
+        return $file;
+    }
+
+    /**
      * Removes the recipe's image record and physical file. Idempotent when the
      * recipe currently has no image.
      */

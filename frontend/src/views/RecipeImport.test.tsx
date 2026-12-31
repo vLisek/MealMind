@@ -219,6 +219,77 @@ describe('TheMealDB import (#52)', () => {
     }
   });
 
+  it('does not let another import replace a task that timed out', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let finished = false;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+
+      if (url.includes('/themealdb/meals')) {
+        return json(
+          url.includes('curry')
+            ? {
+                items: [
+                  {
+                    external_id: '52773',
+                    title: 'Curry',
+                    category: 'Chicken',
+                    area: 'Indian',
+                    catalog_recipe_id: null,
+                    my_recipe_id: null,
+                  },
+                ],
+              }
+            : searchResult(null),
+        );
+      }
+
+      if (url.includes('/recipe-imports')) {
+        return json({ id: 'task-1', status: 'queued' }, 202);
+      }
+
+      return json(
+        finished
+          ? { id: 'task-1', status: 'succeeded', result: { recipe_id: 7, already_exists: false } }
+          : { id: 'task-1', status: 'running' },
+      );
+    });
+
+    try {
+      await searchFor('teriyaki');
+      fireEvent.click(await screen.findByRole('button', { name: 'Importuj: Teriyaki' }));
+      expect(await screen.findByText('Importowanie przepisu…')).toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(121_000));
+      expect(screen.getByRole('button', { name: 'Sprawdź ponownie' })).toBeInTheDocument();
+
+      // Another recipe is found, but it cannot be imported over the pending task.
+      fireEvent.change(screen.getByLabelText(/Nazwa przepisu/), { target: { value: 'curry' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Szukaj' }));
+      const other = await screen.findByRole('button', { name: 'Importuj: Curry' });
+      expect(other).toBeDisabled();
+
+      fireEvent.click(other);
+      expect(screen.getByRole('button', { name: 'Sprawdź ponownie' })).toBeInTheDocument();
+
+      finished = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Sprawdź ponownie' }));
+
+      expect(await screen.findByRole('link', { name: 'Otwórz mój przepis' })).toHaveAttribute(
+        'href',
+        '/recipes/7',
+      );
+      expect(
+        fetchMock.mock.calls.filter(([url]) => String(url).includes('/recipe-imports')),
+      ).toHaveLength(1);
+      expect(
+        fetchMock.mock.calls.filter(([url]) => String(url).includes('/tasks/task-1')).length,
+      ).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('links to an existing copy instead of importing again', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => json(searchResult(3)));
 

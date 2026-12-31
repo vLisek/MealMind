@@ -309,6 +309,79 @@ class ThemealDbImportTest extends TestCase
         $this->assertSame([$stored], Storage::disk('recipe_images')->allFiles());
     }
 
+    /**
+     * @return array<string, array{array<string, mixed>}>
+     */
+    public static function changedPictureSources(): array
+    {
+        return [
+            'new picture url' => [['strMealThumb' => 'https://www.themealdb.com/images/media/meals/newer.jpg']],
+            'new creative commons declaration' => [['strCreativeCommonsConfirmed' => 'Yes']],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $change
+     */
+    #[DataProvider('changedPictureSources')]
+    public function test_a_copy_made_while_the_new_picture_downloads_never_carries_the_old_one(array $change): void
+    {
+        $bytes = $this->makeJpegFile(700, 700, 'meal.jpg')->getContent();
+        $armed = false;
+        $window = null;
+        $copier = app(RecipeCopier::class);
+        $images = app(RecipeImageImporter::class);
+        [$anna, $marek] = User::factory()->count(2)->create()->all();
+
+        // The refresh has committed when the download of picture B starts.
+        Http::fake(function () use ($bytes, $copier, $marek, &$armed, &$window) {
+            if ($armed) {
+                $window ??= $copier->copy($marek, $this->import($this->meal())['recipe'])['recipe'];
+            }
+
+            return Http::response($bytes, 200, ['Content-Type' => 'image/jpeg']);
+        });
+
+        $catalog = $this->import($this->meal())['recipe'];
+        $images->attach($catalog);
+        $oldPath = $catalog->image()->firstOrFail()->path;
+        $existing = $copier->copy($anna, $catalog)['recipe'];
+        $existingPath = $existing->image()->firstOrFail()->path;
+
+        $armed = true;
+        $refreshed = $this->import($this->meal($change), refresh: true)['recipe'];
+        $this->assertTrue($images->attach($refreshed, true));
+
+        // The copy has the new metadata and no picture, never picture A.
+        $this->assertNotNull($window);
+        $this->assertEquals($refreshed->source_metadata, $window->source_metadata);
+        $this->assertNull($window->image()->first());
+
+        // The catalog got picture B and lost the file of A only after the commit.
+        $current = $catalog->image()->firstOrFail();
+        $this->assertSame($refreshed->source_metadata['image_url'], $current->source_url);
+        $this->assertNotSame($oldPath, $current->path);
+        Storage::disk('recipe_images')->assertMissing($oldPath);
+        Storage::disk('recipe_images')->assertExists($current->path);
+
+        // A copy made earlier keeps its own file.
+        Storage::disk('recipe_images')->assertExists($existingPath);
+        $this->assertSame($existingPath, $existing->image()->firstOrFail()->path);
+    }
+
+    public function test_a_refresh_with_the_same_picture_source_keeps_the_picture(): void
+    {
+        $this->fakeImage();
+        $catalog = $this->import($this->meal())['recipe'];
+        app(RecipeImageImporter::class)->attach($catalog);
+        $path = $catalog->image()->firstOrFail()->path;
+
+        $this->import($this->meal(['strMeal' => 'Renamed']), refresh: true);
+
+        $this->assertSame($path, $catalog->image()->firstOrFail()->path);
+        Storage::disk('recipe_images')->assertExists($path);
+    }
+
     public function test_images_can_be_switched_off(): void
     {
         config(['services.themealdb.import_images' => false]);
