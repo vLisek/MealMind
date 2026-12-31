@@ -128,6 +128,16 @@ class AuthRateLimits
             );
         });
 
+        // Both run after AuthenticateJwt (#52).
+        foreach (['themealdb-search' => 'themealdb_search', 'recipe-imports' => 'recipe_imports'] as $limiter => $name) {
+            RateLimiter::for($limiter, function (Request $request) use ($name) {
+                return self::limit(
+                    $name,
+                    'user:'.$request->user()->getAuthIdentifier()
+                );
+            });
+        }
+
         // One shared budget per user for setup, confirm, DELETE 2fa and
         // recovery-codes (#26). Runs after AuthenticateJwt.
         RateLimiter::for('auth-2fa-manage', function (Request $request) {

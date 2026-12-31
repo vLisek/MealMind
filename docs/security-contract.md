@@ -1092,6 +1092,9 @@ kodu.
 - Nieznane refresh tokeny podlegają zastępczemu limitowi według IP.
 - Limiter `authenticated-api` jest uruchamiany po `AuthenticateJwt`.
 - Odpowiedź 429 zawiera kod `too_many_requests` i nagłówek `Retry-After`.
+- Limitery `themealdb-search` (30 / minutę) i `recipe-imports` (10 / minutę)
+  są kluczowane użytkownikiem (#52); konfiguracja:
+  `security.rate_limits.themealdb_search` i `recipe_imports`.
 - Limiter `tasks-create` (#24) jest kluczowany użytkownikiem
   (`user:<id>`), a nie adresem IP, i działa po `AuthenticateJwt`.
   Konfiguracja: `security.rate_limits.tasks_create`.

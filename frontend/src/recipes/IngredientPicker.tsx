@@ -10,6 +10,7 @@ export interface IngredientPickerProps {
   selectedIsActive: boolean;
   error?: string;
   disabled?: boolean;
+  required?: boolean;
   onSelect: (ingredient: { id: number; name: string; is_active: boolean }) => void;
   onClear: () => void;
 }
@@ -24,6 +25,7 @@ export function IngredientPicker({
   selectedIsActive,
   error,
   disabled = false,
+  required = true,
   onSelect,
   onClear,
 }: IngredientPickerProps) {
@@ -82,7 +84,7 @@ export function IngredientPicker({
 
   if (selectedId !== null) {
     return (
-      <FormField label="Produkt z katalogu" error={error} required>
+      <FormField label="Produkt z katalogu" error={error} required={required}>
         {() => (
           <div className="recipe-picker__selected">
             <div>
@@ -120,7 +122,7 @@ export function IngredientPicker({
       label="Produkt z katalogu"
       hint="Wpisz nazwę lub alias produktu (np. mąka, butter) i wybierz z listy."
       error={error ?? searchError ?? undefined}
-      required
+      required={required}
     >
       {({ id, describedBy, invalid }) => (
         <div>

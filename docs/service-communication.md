@@ -357,6 +357,22 @@ trwania zadania, pokazuje wynik lub bezpieczny komunikat błędu, a przycisk
 anuluje samego zadania w backendzie, które może zostać dokończone przez
 `queue-worker`).
 
+## Import przepisów TheMealDB (#52)
+
+Oba endpointy wymagają JWT i mają własne limity na użytkownika.
+
+| Endpoint | Żądanie | Odpowiedź | Limit |
+| :--- | :--- | :--- | :--- |
+| `GET /api/themealdb/meals` | `?q=` (2–100 znaków) | `200 {"data":{"items":[{external_id,title,category,area,catalog_recipe_id,my_recipe_id}]}}`; błędy źródła: `502`, `503`, `504` | 30/min |
+| `POST /api/recipe-imports` | `{"external_id":"52772"}` (tylko to pole) | `200 {"data":{recipe_id,already_exists:true}}` gdy kopia istnieje, inaczej `202 {"data":{id,status}}` | 10/min |
+
+Stan zadania zwraca `GET /api/tasks/{id}` (HTTP 200 także dla `failed`). Wynik:
+`{recipe_id, already_exists}`. Kody błędów zadania: `not_found`,
+`invalid_source_data`, `upstream_timeout`, `upstream_unavailable`,
+`upstream_error`, `internal_error`. Powtórne żądanie w trakcie zadania zwraca to
+samo zadanie. Szczegóły przepisu (`GET /api/recipes/{id}`) mają dodatkowe pola
+`provenance` i `missing`. Reguły importu: [themealdb-import.md](themealdb-import.md).
+
 ## Ograniczenia lokalnej implementacji (demo)
 
 - Trasy `POST /api/tasks`/`GET /api/tasks/{id}` wymagają uwierzytelnienia

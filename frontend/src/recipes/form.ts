@@ -28,6 +28,9 @@ export interface IngredientRowDraft {
   sourceIngredientName: string | null;
   sourceQuantityText: string | null;
   isLegacyDescriptive: boolean;
+  /** Saved without a value (imported data), so it may stay empty. */
+  quantityWasMissing: boolean;
+  unitWasMissing: boolean;
 }
 
 export interface StepRowDraft {
@@ -40,6 +43,7 @@ export interface RecipeFormDraft {
   description: string;
   preparationTimeMinutes: string;
   servings: string;
+  servingsWasMissing: boolean;
   categoryId: string;
   visibility: RecipeVisibility;
   tags: string[];
@@ -68,6 +72,8 @@ export function createEmptyIngredientRow(): IngredientRowDraft {
     sourceIngredientName: null,
     sourceQuantityText: null,
     isLegacyDescriptive: false,
+    quantityWasMissing: false,
+    unitWasMissing: false,
   };
 }
 
@@ -84,6 +90,7 @@ export function createEmptyRecipeDraft(): RecipeFormDraft {
     description: '',
     preparationTimeMinutes: '',
     servings: '2',
+    servingsWasMissing: false,
     categoryId: '',
     visibility: 'private',
     tags: [],
@@ -98,7 +105,8 @@ export function createDraftFromRecipe(recipe: RecipeDetail): RecipeFormDraft {
     description: recipe.description ?? '',
     preparationTimeMinutes:
       recipe.preparation_time_minutes !== null ? String(recipe.preparation_time_minutes) : '',
-    servings: recipe.servings !== null ? String(recipe.servings) : '2',
+    servings: recipe.servings !== null ? String(recipe.servings) : '',
+    servingsWasMissing: recipe.servings === null,
     categoryId: recipe.category ? String(recipe.category.id) : '',
     visibility: recipe.visibility,
     tags: recipe.tags.map((tag) => tag.name),
@@ -124,6 +132,8 @@ export function createDraftFromRecipe(recipe: RecipeDetail): RecipeFormDraft {
             sourceIngredientName: item.source_ingredient_name,
             sourceQuantityText: item.source_quantity_text,
             isLegacyDescriptive: item.ingredient_id === null,
+            quantityWasMissing: item.quantity === null,
+            unitWasMissing: item.unit_id === null,
           }))
         : [createEmptyIngredientRow()],
     steps:
@@ -207,7 +217,9 @@ export function validateRecipeDraft(draft: RecipeFormDraft): Record<string, stri
   }
 
   const servingsRaw = draft.servings.trim();
-  if (servingsRaw === '' || !/^\d+$/.test(servingsRaw)) {
+  if (servingsRaw === '' && draft.servingsWasMissing) {
+    // Still unknown.
+  } else if (!/^\d+$/.test(servingsRaw)) {
     errors.servings = 'Podaj liczbę porcji jako liczbę całkowitą (1–100).';
   } else {
     const parsed = Number.parseInt(servingsRaw, 10);
@@ -224,24 +236,20 @@ export function validateRecipeDraft(draft: RecipeFormDraft): Record<string, stri
     errors.ingredients = 'Dodaj co najmniej jeden składnik przepisu.';
   } else {
     draft.ingredients.forEach((row, index) => {
-      if (row.isLegacyDescriptive) {
-        if (row.notes.trim().length > 500) {
-          errors[`ingredients.${index}.notes`] = 'Uwagi mogą mieć maksymalnie 500 znaków.';
-        }
-        return;
-      }
-
-      if (row.ingredientId === null) {
+      // A descriptive row may stay without a catalog product.
+      if (row.ingredientId === null && !row.isLegacyDescriptive) {
         errors[`ingredients.${index}.ingredient_id`] = 'Wybierz produkt z katalogu.';
       }
 
-      if (row.unitId === '') {
+      if (row.unitId === '' && !row.unitWasMissing) {
         errors[`ingredients.${index}.unit_id`] = 'Wybierz jednostkę miary.';
       }
 
       const qtyNormalized = row.quantity.trim().replace(',', '.');
       if (qtyNormalized === '') {
-        errors[`ingredients.${index}.quantity`] = 'Podaj ilość składnika.';
+        if (!row.quantityWasMissing) {
+          errors[`ingredients.${index}.quantity`] = 'Podaj ilość składnika.';
+        }
       } else if (!/^\d+(?:\.\d{1,6})?$/.test(qtyNormalized)) {
         errors[`ingredients.${index}.quantity`] =
           'Podaj dodatnią liczbę (maksymalnie 6 miejsc po przecinku).';
@@ -301,17 +309,21 @@ export function buildUpdateRecipePayload(draft: RecipeFormDraft): UpdateRecipeRe
     title: draft.title.trim(),
     description: draft.description.trim() === '' ? null : draft.description.trim(),
     preparation_time_minutes: prepRaw === '' ? null : Number.parseInt(prepRaw, 10),
-    servings: Number.parseInt(draft.servings.trim(), 10),
+    ...(draft.servings.trim() === ''
+      ? {}
+      : { servings: Number.parseInt(draft.servings.trim(), 10) }),
     category_id: draft.categoryId === '' ? null : Number.parseInt(draft.categoryId, 10),
     visibility: draft.visibility,
     tags: draft.tags,
     ingredients: draft.ingredients.map((row) => {
+      const unitId = row.unitId === '' ? null : Number.parseInt(row.unitId, 10);
+      const quantity = row.quantity.trim() === '' ? null : row.quantity.trim().replace(',', '.');
       if (row.isLegacyDescriptive && row.id !== null) {
         return {
           id: row.id,
-          ingredient_id: null,
-          unit_id: row.unitId === '' ? null : Number.parseInt(row.unitId, 10),
-          quantity: row.quantity.trim() === '' ? null : row.quantity.trim().replace(',', '.'),
+          ingredient_id: row.ingredientId,
+          unit_id: unitId,
+          quantity,
           source_ingredient_name: row.sourceIngredientName,
           source_quantity_text: row.sourceQuantityText,
           notes: row.notes.trim() === '' ? null : row.notes.trim(),
@@ -321,8 +333,8 @@ export function buildUpdateRecipePayload(draft: RecipeFormDraft): UpdateRecipeRe
       return {
         ...(row.id !== null ? { id: row.id } : {}),
         ingredient_id: row.ingredientId as number,
-        unit_id: Number.parseInt(row.unitId, 10),
-        quantity: row.quantity.trim().replace(',', '.'),
+        unit_id: unitId,
+        quantity,
         notes: row.notes.trim() === '' ? null : row.notes.trim(),
       };
     }),
