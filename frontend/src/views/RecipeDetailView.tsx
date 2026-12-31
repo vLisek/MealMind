@@ -15,6 +15,7 @@ import { RecipeCompatibilityPanel } from '../recipes/RecipeCompatibilityPanel';
 import { RecipeDietaryPanel } from '../recipes/RecipeDietaryPanel';
 import { RecipeImage } from '../recipes/RecipeImage';
 import { RecipeNutritionPanel } from '../recipes/RecipeNutritionPanel';
+import { RecipeSourcePanel } from '../recipes/RecipeSourcePanel';
 import { getRecipe, getScaledRecipe } from '../services/recipesApi';
 import type { RecipeDetail, ScaledRecipePayload } from '../types/api';
 
@@ -455,6 +456,19 @@ export function RecipeDetailView({ mode = 'cookbook', reviewsSlot }: RecipeDetai
           </div>
         )}
       </Card>
+
+      {recipe.provenance && (
+        <RecipeSourcePanel
+          key={`${recipe.id}:${authScopeKey}`}
+          recipe={recipe}
+          provenance={recipe.provenance}
+          canEdit={canManageRecipe}
+          // Only the catalog original: another user's copy may have been edited.
+          canImport={Boolean(
+            auth?.isAuthenticated && recipe.is_owner === false && recipe.owner_type === 'system',
+          )}
+        />
+      )}
 
       <div className="recipe-detail__columns">
         <Card title="Składniki" headingLevel={2}>

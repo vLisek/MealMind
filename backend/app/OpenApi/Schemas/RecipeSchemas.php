@@ -228,8 +228,16 @@ use OpenApi\Spec as OA;
         new OA\Schema(ref: '#/components/schemas/RecipeSummary'),
         new OA\Schema(
             type: 'object',
-            required: ['is_owner', 'ingredients', 'steps'],
+            required: ['is_owner', 'ingredients', 'steps', 'provenance', 'missing'],
             properties: [
+                'provenance' => new OA\Schema(
+                    description: 'null dla przepisów wpisanych ręcznie.',
+                    oneOf: [
+                        new OA\Schema(ref: '#/components/schemas/RecipeProvenance'),
+                        new OA\Schema(type: 'null'),
+                    ]
+                ),
+                'missing' => new OA\Schema(ref: '#/components/schemas/RecipeMissingData'),
                 'is_owner' => new OA\Schema(
                     type: 'boolean',
                     description: 'Informuje, czy przepis należy do aktualnie uwierzytelnionego użytkownika (dla gościa zawsze false).',

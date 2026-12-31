@@ -182,6 +182,40 @@ function isRecipeSummary(value: unknown): value is RecipeSummary {
   );
 }
 
+function isRecipeProvenance(value: unknown): boolean {
+  if (!isObject(value)) {
+    return false;
+  }
+
+  const image = value.image;
+
+  return (
+    typeof value.name === 'string' &&
+    typeof value.url === 'string' &&
+    typeof value.external_id === 'string' &&
+    isNullableString(value.source_url) &&
+    isNullableString(value.category) &&
+    isNullableString(value.area) &&
+    isNullableString(value.meal_role) &&
+    (image === null ||
+      (isObject(image) &&
+        typeof image.attribution === 'string' &&
+        isNullableString(image.license) &&
+        isNullableString(image.source_url)))
+  );
+}
+
+function isRecipeMissingData(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    typeof value.servings === 'boolean' &&
+    typeof value.preparation_time === 'boolean' &&
+    [value.ingredient_ids, value.quantity_ids, value.unit_ids].every(
+      (ids) => Array.isArray(ids) && ids.every(isPositiveInt),
+    )
+  );
+}
+
 function isRecipeDetail(value: unknown): value is RecipeDetail {
   if (!isRecipeSummary(value)) {
     return false;
@@ -194,7 +228,11 @@ function isRecipeDetail(value: unknown): value is RecipeDetail {
     Array.isArray(record.ingredients) &&
     record.ingredients.every(isRecipeIngredientItem) &&
     Array.isArray(record.steps) &&
-    record.steps.every(isRecipeStepItem)
+    record.steps.every(isRecipeStepItem) &&
+    (record.provenance === undefined ||
+      record.provenance === null ||
+      isRecipeProvenance(record.provenance)) &&
+    (record.missing === undefined || isRecipeMissingData(record.missing))
   );
 }
 

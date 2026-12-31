@@ -22,6 +22,9 @@ Projekt łączy klasyczne funkcjonalności aplikacji internetowej z uczeniem mas
 - **Jednostki, konwersja i skalowanie (#46):** słownik jednostek z oznaczeniami PL/EN, serwis konwersji korzystający z gęstości i przeliczników produktów oraz skalowanie składników względem liczby porcji (backend, bez endpointów i UI). Szczegóły: [docs/unit-conversion.md](docs/unit-conversion.md).
 - **Zbiór przepisów demonstracyjnych (#51):** powtarzalny seeder `DemoRecipeSeeder` z 24 ręcznie opracowanymi przepisami (20 publicznych i 4 prywatne), 60 produktami (59 opartymi na USDA SR Legacy sr_legacy_2018-04 oraz 1 produktem ręcznym dla przypadków niekompletnych), udokumentowaną klasyfikacją dietetyczną i 16 lokalnymi zdjęciami WebP. Szczegóły: [docs/demo-dataset.md](docs/demo-dataset.md).
 
+- Import przepisów z TheMealDB do katalogu i prywatnych kopii (#52):
+  [docs/themealdb-import.md](docs/themealdb-import.md).
+
 ## Planowane funkcjonalności
 
 ### Książka kucharska
@@ -171,7 +174,11 @@ Wszystkie polecenia należy wykonywać w głównym katalogu repozytorium.
 
    ```bash
    docker compose run --rm --no-deps backend php artisan migrate
+   docker compose run --rm --no-deps backend php artisan db:seed --class=UnitSeeder --force
    ```
+
+   Drugie polecenie wpisuje słownik jednostek; bez niego import przepisów
+   z TheMealDB kończy się błędem.
 
 5. Zbuduj i uruchom całe środowisko.
 
@@ -236,6 +243,18 @@ docker compose down
 # Generowanie dokumentacji OpenAPI
 docker compose exec backend php artisan l5-swagger:generate
 ```
+
+### Aktualizacja po pobraniu zmian
+
+```bash
+docker compose up -d --build --wait
+docker compose exec backend php artisan migrate
+docker compose exec backend php artisan db:seed --class=UnitSeeder --force
+docker compose restart queue-worker
+```
+
+Seeder jest powtarzalny: dopisuje brakujące jednostki i ich nazwy (np. skróty
+łyżki dodane w #52) i nie zmienia istniejących wpisów.
 
 ### Automatyczne odświeżanie kodu
 

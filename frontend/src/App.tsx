@@ -24,6 +24,7 @@ import { ProfileView } from './views/ProfileView';
 import { PublicCatalogView } from './views/PublicCatalogView';
 import { PublicRecipeDetailView, RecipeDetailView } from './views/RecipeDetailView';
 import { RecipeCreateView, RecipeEditView } from './views/RecipeFormView';
+import { RecipeImportView } from './views/RecipeImportView';
 import { RegisterView } from './views/RegisterView';
 import { ResetPasswordView } from './views/ResetPasswordView';
 import { TwoFactorSettingsView } from './views/TwoFactorSettingsView';
@@ -56,6 +57,7 @@ export function App() {
             <Route element={<RequireAuth />}>
               <Route path="/recipes" element={<MyRecipesView />} />
               <Route path="/recipes/new" element={<RecipeCreateView />} />
+              <Route path="/recipes/import" element={<RecipeImportView />} />
               <Route path="/recipes/:recipeId/edit" element={<RecipeEditView />} />
               <Route path="/recipes/:recipeId" element={<RecipeDetailView />} />
               <Route path="/profile" element={<ProfileView />} />

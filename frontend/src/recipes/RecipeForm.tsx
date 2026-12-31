@@ -425,9 +425,13 @@ export function RecipeForm({
 
           <FormField
             label="Liczba porcji"
-            hint="Zakres od 1 do 100 porcji."
+            hint={
+              draft.servingsWasMissing
+                ? 'Źródło nie podaje liczby porcji. Uzupełnij ją, aby włączyć skalowanie.'
+                : 'Zakres od 1 do 100 porcji.'
+            }
             error={fieldErrors.servings}
-            required
+            required={!draft.servingsWasMissing}
           >
             {({ id, describedBy, invalid, required }) => (
               <Input
@@ -674,134 +678,139 @@ export function RecipeForm({
                   </div>
                 </div>
 
-                {row.isLegacyDescriptive ? (
+                {row.isLegacyDescriptive && (
                   <Alert variant="info">
                     Składnik opisowy spoza katalogu: <strong>{row.sourceIngredientName}</strong>
                     {row.sourceQuantityText ? ` (${row.sourceQuantityText})` : ''}. Możesz go
-                    zachować lub usunąć z przepisu.
+                    zachować, przypisać mu produkt z katalogu albo usunąć z przepisu.
                   </Alert>
-                ) : (
-                  <div className="recipe-form__grid">
-                    <div style={{ gridColumn: '1 / -1' }}>
-                      <IngredientPicker
-                        selectedId={row.ingredientId}
-                        selectedName={row.ingredientName}
-                        selectedIsActive={row.ingredientIsActive}
-                        error={fieldErrors[`ingredients.${index}.ingredient_id`]}
+                )}
+                {!row.isLegacyDescriptive && row.sourceQuantityText && (
+                  <p className="catalog-summary">
+                    W źródle: {row.sourceIngredientName} ({row.sourceQuantityText})
+                  </p>
+                )}
+                <div className="recipe-form__grid">
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <IngredientPicker
+                      selectedId={row.ingredientId}
+                      selectedName={row.ingredientName}
+                      selectedIsActive={row.ingredientIsActive}
+                      error={fieldErrors[`ingredients.${index}.ingredient_id`]}
+                      disabled={isSubmitting}
+                      required={!row.isLegacyDescriptive}
+                      onSelect={(selected) => {
+                        updateIngredient(index, {
+                          ingredientId: selected.id,
+                          ingredientName: selected.name,
+                          ingredientIsActive: selected.is_active,
+                        });
+                        clearFieldError(`ingredients.${index}.ingredient_id`);
+                      }}
+                      onClear={() => {
+                        updateIngredient(index, {
+                          ingredientId: null,
+                          ingredientName: '',
+                          ingredientIsActive: true,
+                        });
+                      }}
+                    />
+                  </div>
+
+                  <FormField
+                    label="Ilość"
+                    hint="Liczba całkowita lub ułamkowa (np. 250 lub 0.5)."
+                    error={fieldErrors[`ingredients.${index}.quantity`]}
+                    required={!row.quantityWasMissing}
+                  >
+                    {({ id, describedBy, invalid, required }) => (
+                      <Input
+                        id={id}
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="np. 150"
+                        value={row.quantity}
                         disabled={isSubmitting}
-                        onSelect={(selected) => {
-                          updateIngredient(index, {
-                            ingredientId: selected.id,
-                            ingredientName: selected.name,
-                            ingredientIsActive: selected.is_active,
-                          });
-                          clearFieldError(`ingredients.${index}.ingredient_id`);
-                        }}
-                        onClear={() => {
-                          updateIngredient(index, {
-                            ingredientId: null,
-                            ingredientName: '',
-                            ingredientIsActive: true,
-                          });
+                        invalid={invalid}
+                        required={required}
+                        aria-describedby={describedBy}
+                        onChange={(event) => {
+                          updateIngredient(index, { quantity: event.target.value });
+                          clearFieldError(`ingredients.${index}.quantity`);
                         }}
                       />
-                    </div>
+                    )}
+                  </FormField>
 
+                  <FormField
+                    label="Jednostka"
+                    hint={
+                      isUsingInactiveUnit
+                        ? 'Ta jednostka została dezaktywowana. Możesz ją zachować dla tego składnika lub wybrać aktywną.'
+                        : undefined
+                    }
+                    error={fieldErrors[`ingredients.${index}.unit_id`]}
+                    required={!row.unitWasMissing}
+                  >
+                    {({ id, describedBy, required }) => (
+                      <select
+                        id={id}
+                        className="catalog-select"
+                        value={row.unitId}
+                        disabled={isSubmitting}
+                        required={required}
+                        aria-describedby={describedBy}
+                        onChange={(event) => {
+                          updateIngredient(index, { unitId: event.target.value });
+                          clearFieldError(`ingredients.${index}.unit_id`);
+                        }}
+                      >
+                        <option value="">Wybierz jednostkę</option>
+                        {preservedInactiveUnit && (
+                          <optgroup label="Nieaktywna jednostka">
+                            <option value={String(preservedInactiveUnit.id)}>
+                              {preservedInactiveUnit.name} ({preservedInactiveUnit.symbol}) —
+                              nieaktywna
+                            </option>
+                          </optgroup>
+                        )}
+                        {groupedUnits.map((group) => (
+                          <optgroup key={group.dimension} label={group.label}>
+                            {group.items.map((unit) => (
+                              <option key={unit.id} value={String(unit.id)}>
+                                {unit.name} ({unit.symbol})
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    )}
+                  </FormField>
+
+                  <div style={{ gridColumn: '1 / -1' }}>
                     <FormField
-                      label="Ilość"
-                      hint="Liczba całkowita lub ułamkowa (np. 250 lub 0.5)."
-                      error={fieldErrors[`ingredients.${index}.quantity`]}
-                      required
+                      label="Uwagi do składnika"
+                      hint="Opcjonalnie (np. drobno posiekane, przesiana)."
+                      error={fieldErrors[`ingredients.${index}.notes`]}
                     >
-                      {({ id, describedBy, invalid, required }) => (
+                      {({ id, describedBy, invalid }) => (
                         <Input
                           id={id}
                           type="text"
-                          inputMode="decimal"
-                          placeholder="np. 150"
-                          value={row.quantity}
+                          maxLength={500}
+                          value={row.notes}
                           disabled={isSubmitting}
                           invalid={invalid}
-                          required={required}
                           aria-describedby={describedBy}
                           onChange={(event) => {
-                            updateIngredient(index, { quantity: event.target.value });
-                            clearFieldError(`ingredients.${index}.quantity`);
+                            updateIngredient(index, { notes: event.target.value });
+                            clearFieldError(`ingredients.${index}.notes`);
                           }}
                         />
                       )}
                     </FormField>
-
-                    <FormField
-                      label="Jednostka"
-                      hint={
-                        isUsingInactiveUnit
-                          ? 'Ta jednostka została dezaktywowana. Możesz ją zachować dla tego składnika lub wybrać aktywną.'
-                          : undefined
-                      }
-                      error={fieldErrors[`ingredients.${index}.unit_id`]}
-                      required
-                    >
-                      {({ id, describedBy, required }) => (
-                        <select
-                          id={id}
-                          className="catalog-select"
-                          value={row.unitId}
-                          disabled={isSubmitting}
-                          required={required}
-                          aria-describedby={describedBy}
-                          onChange={(event) => {
-                            updateIngredient(index, { unitId: event.target.value });
-                            clearFieldError(`ingredients.${index}.unit_id`);
-                          }}
-                        >
-                          <option value="">Wybierz jednostkę</option>
-                          {preservedInactiveUnit && (
-                            <optgroup label="Nieaktywna jednostka">
-                              <option value={String(preservedInactiveUnit.id)}>
-                                {preservedInactiveUnit.name} ({preservedInactiveUnit.symbol}) —
-                                nieaktywna
-                              </option>
-                            </optgroup>
-                          )}
-                          {groupedUnits.map((group) => (
-                            <optgroup key={group.dimension} label={group.label}>
-                              {group.items.map((unit) => (
-                                <option key={unit.id} value={String(unit.id)}>
-                                  {unit.name} ({unit.symbol})
-                                </option>
-                              ))}
-                            </optgroup>
-                          ))}
-                        </select>
-                      )}
-                    </FormField>
-
-                    <div style={{ gridColumn: '1 / -1' }}>
-                      <FormField
-                        label="Uwagi do składnika"
-                        hint="Opcjonalnie (np. drobno posiekane, przesiana)."
-                        error={fieldErrors[`ingredients.${index}.notes`]}
-                      >
-                        {({ id, describedBy, invalid }) => (
-                          <Input
-                            id={id}
-                            type="text"
-                            maxLength={500}
-                            value={row.notes}
-                            disabled={isSubmitting}
-                            invalid={invalid}
-                            aria-describedby={describedBy}
-                            onChange={(event) => {
-                              updateIngredient(index, { notes: event.target.value });
-                              clearFieldError(`ingredients.${index}.notes`);
-                            }}
-                          />
-                        )}
-                      </FormField>
-                    </div>
                   </div>
-                )}
+                </div>
               </div>
             );
           })}

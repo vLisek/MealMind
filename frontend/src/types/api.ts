@@ -387,7 +387,55 @@ export interface RecipeDetail extends RecipeSummary {
   is_owner?: boolean;
   ingredients: RecipeIngredientItem[];
   steps: RecipeStepItem[];
+  /** Origin of an imported recipe; `null` for manual ones (#52). */
+  provenance?: RecipeProvenance | null;
+  missing?: RecipeMissingData;
 }
+
+export interface RecipeProvenance {
+  name: string;
+  url: string;
+  external_id: string;
+  source_url: string | null;
+  category: string | null;
+  area: string | null;
+  meal_role: string | null;
+  image: { attribution: string; license: string | null; source_url: string | null } | null;
+}
+
+/** Ids are `recipe_ingredients.id` of rows without product, quantity or unit. */
+export interface RecipeMissingData {
+  servings: boolean;
+  preparation_time: boolean;
+  ingredient_ids: number[];
+  quantity_ids: number[];
+  unit_ids: number[];
+}
+
+export interface ThemealdbSearchItem {
+  external_id: string;
+  title: string;
+  category: string | null;
+  area: string | null;
+  catalog_recipe_id: number | null;
+  my_recipe_id: number | null;
+}
+
+export interface ThemealdbSearchPayload {
+  items: ThemealdbSearchItem[];
+}
+
+export interface RecipeImportResult {
+  recipe_id: number;
+  already_exists: boolean;
+}
+
+export type RecipeImportStart = RecipeImportResult | { id: string; status: string };
+
+export type RecipeImportTask =
+  | { id: string; status: 'queued' | 'running' }
+  | { id: string; status: 'succeeded'; result: RecipeImportResult }
+  | { id: string; status: 'failed'; error: TaskErrorPayload };
 
 export interface RecipeListPayload {
   items: RecipeSummary[];
@@ -460,6 +508,7 @@ export interface CreateRecipeRequestPayload {
   steps: RecipeStepInput[];
 }
 
+/** Imported recipes may lack `servings`; the field is then left out. */
 export interface UpdateRecipeRequestPayload {
   title?: string;
   description?: string | null;
