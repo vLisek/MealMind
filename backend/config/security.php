@@ -95,6 +95,16 @@ return [
             'attempts' => 10,
             'decay_seconds' => 60,
         ],
+        // GET /api/themealdb/meals and POST /api/recipe-imports - per
+        // authenticated user (#52).
+        'themealdb_search' => [
+            'attempts' => 30,
+            'decay_seconds' => 60,
+        ],
+        'recipe_imports' => [
+            'attempts' => 10,
+            'decay_seconds' => 60,
+        ],
         // POST /api/auth/2fa/verify - per user across all of the user's
         // challenges; unknown challenges fall back to the client IP (#26).
         'two_factor_verify' => [

@@ -21,6 +21,8 @@ class RecipeDetailResource extends RecipeResource
             'is_owner' => $isOwner,
             'ingredients' => RecipeIngredientResource::collection($this->ingredients)->resolve($request),
             'steps' => RecipeStepResource::collection($this->steps)->resolve($request),
+            'provenance' => RecipeProvenance::of($this->resource),
+            'missing' => RecipeProvenance::missing($this->resource),
         ];
     }
 }

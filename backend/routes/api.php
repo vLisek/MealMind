@@ -13,6 +13,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RecipeCategoryController;
 use App\Http\Controllers\RecipeController;
 use App\Http\Controllers\RecipeImageController;
+use App\Http\Controllers\RecipeImportController;
 use App\Http\Controllers\RecipeTagController;
 use App\Http\Controllers\TaskController;
 use App\Http\Controllers\UnitController;
@@ -132,6 +133,19 @@ Route::middleware([
     Route::delete('/admin/ingredients/{ingredient}', [AdminIngredientController::class, 'destroy'])
         ->where('ingredient', '[1-9][0-9]{0,17}');
 });
+
+// TheMealDB import (#52). Both routes have their own per-user budget.
+Route::get('/themealdb/meals', [RecipeImportController::class, 'search'])
+    ->middleware([
+        AuthenticateJwt::class,
+        ThrottleAuthRequests::class.':themealdb-search',
+    ]);
+
+Route::post('/recipe-imports', [RecipeImportController::class, 'store'])
+    ->middleware([
+        AuthenticateJwt::class,
+        ThrottleAuthRequests::class.':recipe-imports',
+    ]);
 
 Route::prefix('auth')->group(function () {
     Route::post('/register', RegisterController::class)
