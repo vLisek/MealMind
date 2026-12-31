@@ -22,7 +22,7 @@ final class IngredientNameMap
         173468 => ['salt'],                                             // Salt, table
         170931 => ['black pepper', 'ground black pepper'],              // Spices, pepper, black
         169230 => ['garlic', 'garlic clove', 'garlic cloves'],          // Garlic, raw
-        170000 => ['onion', 'onions'],                                  // Onions, raw
+        170000 => ['onion', 'onions', 'red onion', 'red onions'],                                // Onions, raw
         170005 => ['spring onion', 'spring onions', 'scallions'],       // Onions, spring or scallions
         170499 => ['shallot', 'shallots'],                              // Shallots, raw
         169246 => ['leek', 'leeks'],                                    // Leeks, raw
@@ -37,7 +37,7 @@ final class IngredientNameMap
         169656 => ['icing sugar', 'powdered sugar'],                    // Sugars, powdered
         169640 => ['honey'],                                            // Honey
         169661 => ['maple syrup'],                                      // Syrups, maple
-        173647 => ['water'],                                            // Beverages, water, tap, drinking
+        173647 => ['water', 'cold water', 'warm water', 'boiling water'],                                         // Beverages, water, tap, drinking
         171265 => ['milk', 'whole milk'],                               // Milk, whole, 3.25% milkfat
         170859 => ['double cream', 'heavy cream'],                      // Cream, fluid, heavy whipping
         171257 => ['sour cream'],                                       // Cream, sour, cultured
