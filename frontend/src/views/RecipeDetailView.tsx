@@ -463,7 +463,10 @@ export function RecipeDetailView({ mode = 'cookbook', reviewsSlot }: RecipeDetai
           recipe={recipe}
           provenance={recipe.provenance}
           canEdit={canManageRecipe}
-          canImport={Boolean(auth?.isAuthenticated && recipe.is_owner === false)}
+          // Only the catalog original: another user's copy may have been edited.
+          canImport={Boolean(
+            auth?.isAuthenticated && recipe.is_owner === false && recipe.owner_type === 'system',
+          )}
         />
       )}
 

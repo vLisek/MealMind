@@ -20,6 +20,15 @@ function RecipeImportScreen() {
   const [search, setSearch] = useState<SearchState>({ phase: 'idle' });
   const searchRef = useRef<AbortController | null>(null);
   const { state: importState, start, reset } = useRecipeImport();
+  const [imported, setImported] = useState<Record<string, number>>({});
+
+  // Keep earlier imports of this search when the next one starts.
+  if (
+    importState.phase === 'succeeded' &&
+    imported[importState.externalId] !== importState.recipeId
+  ) {
+    setImported({ ...imported, [importState.externalId]: importState.recipeId });
+  }
 
   useEffect(() => () => searchRef.current?.abort(), []);
 
@@ -108,10 +117,7 @@ function RecipeImportScreen() {
           {search.items.map((item) => {
             const isCurrent =
               importState.phase !== 'idle' && importState.externalId === item.external_id;
-            const copyId =
-              isCurrent && importState.phase === 'succeeded'
-                ? importState.recipeId
-                : item.my_recipe_id;
+            const copyId = imported[item.external_id] ?? item.my_recipe_id;
 
             return (
               <li key={item.external_id} className="recipe-import__result">

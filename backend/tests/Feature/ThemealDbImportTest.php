@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Ingredient;
 use App\Models\IngredientSource;
 use App\Models\Recipe;
+use App\Models\RecipeCategory;
 use App\Models\RecipeImage;
 use App\Models\User;
 use App\Services\Recipes\RecipeService;
@@ -70,6 +71,13 @@ class ThemealDbImportTest extends TestCase
         ]);
         $this->assertNull($third->source_quantity_text);
         $this->assertSame(1, Ingredient::query()->count());
+    }
+
+    public function test_import_fills_an_empty_category_dictionary(): void
+    {
+        RecipeCategory::query()->delete();
+
+        $this->assertSame('obiady', $this->import($this->meal())['recipe']->category->slug);
     }
 
     public function test_repeated_import_keeps_the_recipe_and_refresh_updates_only_the_catalog(): void

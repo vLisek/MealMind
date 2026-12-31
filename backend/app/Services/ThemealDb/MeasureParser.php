@@ -3,6 +3,8 @@
 namespace App\Services\ThemealDb;
 
 use App\Enums\MeasurementSystem;
+use App\Enums\UnitDimension;
+use App\Models\Unit;
 use App\Services\Units\UnitResolver;
 use Brick\Math\BigDecimal;
 use Brick\Math\BigRational;
@@ -81,6 +83,12 @@ class MeasureParser
         $unit = $this->unitAtStart($words);
 
         if ($unit !== null) {
+            // "3lb 5oz", "1 cup plus 2 tbsp": a second amount would be lost.
+            // A counted pack may state its size ("1 can 400g").
+            if (preg_match('~\d~', $match['rest']) === 1 && $this->isMeasured($unit)) {
+                return ParsedMeasure::without(MeasureStatus::Ambiguous);
+            }
+
             return ParsedMeasure::parsed($quantity, $unit);
         }
 
@@ -152,6 +160,11 @@ class MeasureParser
         }
 
         return $this->units[$label];
+    }
+
+    private function isMeasured(string $unitCode): bool
+    {
+        return Unit::query()->where('code', $unitCode)->value('dimension') !== UnitDimension::Count;
     }
 
     private function decimal(string $number): ?string

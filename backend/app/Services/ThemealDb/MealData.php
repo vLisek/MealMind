@@ -72,7 +72,13 @@ final readonly class MealData
         $ingredients = [];
 
         for ($slot = 1; $slot <= self::MAX_INGREDIENT_SLOTS; $slot++) {
-            $name = self::text($meal["strIngredient{$slot}"] ?? null, self::MAX_NAME_LENGTH);
+            $rawName = $meal["strIngredient{$slot}"] ?? null;
+            $name = self::text($rawName, self::MAX_NAME_LENGTH);
+
+            // Dropping an ingredient would change the recipe: reject the record.
+            if ($name === null && is_string($rawName) && mb_strlen(trim($rawName)) > self::MAX_NAME_LENGTH) {
+                throw TheMealDbException::invalidData("Recipe {$id} has an ingredient name that is too long.");
+            }
 
             if ($name !== null) {
                 $ingredients[] = [

@@ -11,6 +11,7 @@ use App\Models\RecipeIngredient;
 use App\Models\Unit;
 use App\Services\Recipes\RecipeTagResolver;
 use App\Services\Units\RecipeIngredientNormalizer;
+use Database\Seeders\RecipeCategorySeeder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -78,7 +79,7 @@ class RecipeImporter
             // Preparation time and servings stay null: the source has neither.
             $recipe->fill([
                 'title' => $meal->title,
-                'category_id' => $slug === null ? null : RecipeCategory::query()->where('slug', $slug)->value('id'),
+                'category_id' => $slug === null ? null : $this->categoryId($slug),
                 'source_metadata' => [
                     'category' => $meal->category,
                     'area' => $meal->area,
@@ -108,6 +109,22 @@ class RecipeImporter
     /**
      * @param  list<array{name: string, measure: ?string}>  $rows
      */
+    /**
+     * A user import may run before any catalog import, so the dictionary is
+     * filled here when the category is missing (the seeder is idempotent).
+     */
+    private function categoryId(string $slug): ?int
+    {
+        $find = static fn (): ?int => RecipeCategory::query()->where('slug', $slug)->value('id');
+
+        if (($id = $find()) === null) {
+            app(RecipeCategorySeeder::class)->run();
+            $id = $find();
+        }
+
+        return $id;
+    }
+
     private function saveIngredients(Recipe $recipe, array $rows): void
     {
         $unitIds = Unit::query()->where('is_active', true)->pluck('id', 'code');
