@@ -268,6 +268,47 @@ class ThemealDbImportTest extends TestCase
         $this->assertTrue($recipe->exists());
     }
 
+    /**
+     * @return array<string, array{bool}>
+     */
+    public static function lateDownloads(): array
+    {
+        return ['refresh with a newer picture' => [true], 'second plain attach' => [false]];
+    }
+
+    #[DataProvider('lateDownloads')]
+    public function test_a_late_download_does_not_overwrite_a_newer_picture(bool $refresh): void
+    {
+        $bytes = $this->makeJpegFile(700, 700, 'meal.jpg')->getContent();
+        $recipe = $this->import($this->meal())['recipe'];
+        $newer = 'https://www.themealdb.com/images/media/meals/newer.jpg';
+        $first = true;
+        $stored = null;
+
+        // While picture A is on its way, another writer stores picture B.
+        Http::fake(function () use ($bytes, $recipe, $newer, $refresh, &$first, &$stored) {
+            if ($first) {
+                $first = false;
+                $current = $recipe->fresh();
+
+                if ($refresh) {
+                    $current->source_metadata = ['image_url' => $newer] + $current->source_metadata;
+                    $current->save();
+                }
+
+                app(RecipeImageImporter::class)->attach($current, $refresh);
+                $stored = $current->image()->firstOrFail()->path;
+            }
+
+            return Http::response($bytes);
+        });
+
+        $this->assertTrue(app(RecipeImageImporter::class)->attach($recipe, $refresh));
+
+        $this->assertSame($stored, $recipe->image()->firstOrFail()->path);
+        $this->assertSame([$stored], Storage::disk('recipe_images')->allFiles());
+    }
+
     public function test_images_can_be_switched_off(): void
     {
         config(['services.themealdb.import_images' => false]);

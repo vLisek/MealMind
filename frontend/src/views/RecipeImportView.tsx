@@ -19,10 +19,11 @@ function RecipeImportScreen() {
   const [queryError, setQueryError] = useState<string | undefined>();
   const [search, setSearch] = useState<SearchState>({ phase: 'idle' });
   const searchRef = useRef<AbortController | null>(null);
-  const { state: importState, start, reset } = useRecipeImport();
+  const { state: importState, start, resume } = useRecipeImport();
+  const [importTitle, setImportTitle] = useState('');
   const [imported, setImported] = useState<Record<string, number>>({});
 
-  // Keep earlier imports of this search when the next one starts.
+  // Keep earlier imports when the next one starts.
   if (
     importState.phase === 'succeeded' &&
     imported[importState.externalId] !== importState.recipeId
@@ -45,7 +46,6 @@ function RecipeImportScreen() {
     const controller = new AbortController();
     searchRef.current = controller;
 
-    reset();
     setQueryError(undefined);
     setSearch({ phase: 'loading' });
 
@@ -102,6 +102,14 @@ function RecipeImportScreen() {
         </p>
       </Card>
 
+      {/* Outside the results, so that a new search does not hide the import. */}
+      {importState.phase !== 'idle' && (
+        <section className="recipe-import__result" aria-label="Status importu">
+          <h2 className="recipe-section-heading">Import: {importTitle}</h2>
+          <RecipeImportStatus state={importState} onResume={resume} />
+        </section>
+      )}
+
       {search.phase === 'loading' && (
         <LoadingState title="Wyszukiwanie…" description="Pytamy TheMealDB o pasujące przepisy." />
       )}
@@ -115,8 +123,8 @@ function RecipeImportScreen() {
       {search.phase === 'done' && search.items.length > 0 && (
         <ul className="recipe-import__results" aria-label="Wyniki wyszukiwania">
           {search.items.map((item) => {
-            const isCurrent =
-              importState.phase !== 'idle' && importState.externalId === item.external_id;
+            const isPending =
+              importState.phase === 'timed_out' && importState.externalId === item.external_id;
             const copyId = imported[item.external_id] ?? item.my_recipe_id;
 
             return (
@@ -152,16 +160,17 @@ function RecipeImportScreen() {
                         variant="primary"
                         size="sm"
                         aria-label={`Importuj: ${item.title}`}
-                        disabled={importState.phase === 'running'}
-                        onClick={() => start(item.external_id)}
+                        disabled={importState.phase === 'running' || isPending}
+                        onClick={() => {
+                          setImportTitle(item.title);
+                          start(item.external_id);
+                        }}
                       >
                         Importuj
                       </Button>
                     )}
                   </div>
                 </div>
-
-                {isCurrent && <RecipeImportStatus state={importState} />}
               </li>
             );
           })}

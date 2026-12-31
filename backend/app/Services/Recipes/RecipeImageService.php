@@ -4,6 +4,7 @@ namespace App\Services\Recipes;
 
 use App\Models\Recipe;
 use App\Models\RecipeImage;
+use Closure;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -28,9 +29,16 @@ final class RecipeImageService
 {
     /**
      * @param  array{source_url?: ?string, license?: ?string, attribution?: ?string}  $provenance
+     * @param  (Closure(Recipe, ?RecipeImage): void)|null  $guard  runs under the recipe row lock
+     *                                                             and throws to reject the file
      */
-    public function replace(Recipe $recipe, UploadedFile $file, ValidatedRecipeImage $meta, array $provenance = []): RecipeImage
-    {
+    public function replace(
+        Recipe $recipe,
+        UploadedFile $file,
+        ValidatedRecipeImage $meta,
+        array $provenance = [],
+        ?Closure $guard = null,
+    ): RecipeImage {
         $provenance += ['source_url' => null, 'license' => null, 'attribution' => null];
         $diskName = (string) config('recipes.image.disk', 'recipe_images');
         $disk = Storage::disk($diskName);
@@ -54,12 +62,16 @@ final class RecipeImageService
 
         try {
             /** @var array{image: RecipeImage, previous: array{disk: string, path: string}|null} $result */
-            $result = DB::transaction(function () use ($recipe, $diskName, $newPath, $meta, $provenance): array {
+            $result = DB::transaction(function () use ($recipe, $diskName, $newPath, $meta, $provenance, $guard): array {
                 $lockedRecipe = Recipe::query()->lockForUpdate()->findOrFail($recipe->id);
                 $existing = RecipeImage::query()
                     ->where('recipe_id', $lockedRecipe->id)
                     ->lockForUpdate()
                     ->first();
+
+                if ($guard !== null) {
+                    $guard($lockedRecipe, $existing);
+                }
 
                 $previous = null;
 

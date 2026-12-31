@@ -1,8 +1,13 @@
 import { Link } from 'react-router';
-import { Alert, LoadingState } from '../components/ui';
+import { Alert, Button, LoadingState } from '../components/ui';
 import type { RecipeImportState } from '../hooks/useRecipeImport';
 
-export function RecipeImportStatus({ state }: { state: RecipeImportState }) {
+export interface RecipeImportStatusProps {
+  state: RecipeImportState;
+  onResume: (externalId: string, taskId: string) => void;
+}
+
+export function RecipeImportStatus({ state, onResume }: RecipeImportStatusProps) {
   if (state.phase === 'idle') {
     return null;
   }
@@ -14,6 +19,26 @@ export function RecipeImportStatus({ state }: { state: RecipeImportState }) {
         title="Importowanie przepisu…"
         description="Pobieramy dane i tworzymy Twoją prywatną kopię."
       />
+    );
+  }
+
+  if (state.phase === 'timed_out') {
+    return (
+      <Alert
+        variant="info"
+        actions={
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => onResume(state.externalId, state.taskId)}
+          >
+            Sprawdź ponownie
+          </Button>
+        }
+      >
+        Import trwa dłużej niż zwykle. Może jeszcze działać w tle.
+      </Alert>
     );
   }
 

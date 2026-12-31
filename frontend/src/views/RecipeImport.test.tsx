@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -170,6 +170,53 @@ describe('TheMealDB import (#52)', () => {
 
     expect(await screen.findByText(/nie ma już przepisu/)).toBeInTheDocument();
     expect(screen.queryByText('internal text')).not.toBeInTheDocument();
+  });
+
+  it('keeps the import visible across searches and resumes it after the time limit', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let finished = false;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+
+      if (url.includes('/themealdb/meals')) {
+        return json(url.includes('soup') ? { items: [] } : searchResult(null));
+      }
+
+      if (url.includes('/recipe-imports')) {
+        return json({ id: 'task-1', status: 'queued' }, 202);
+      }
+
+      return json(
+        finished
+          ? { id: 'task-1', status: 'succeeded', result: { recipe_id: 7, already_exists: false } }
+          : { id: 'task-1', status: 'running' },
+      );
+    });
+
+    try {
+      await searchFor('teriyaki');
+      fireEvent.click(await screen.findByRole('button', { name: 'Importuj: Teriyaki' }));
+      expect(await screen.findByText('Importowanie przepisu…')).toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText(/Nazwa przepisu/), { target: { value: 'soup' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Szukaj' }));
+      expect(await screen.findByText(/Nie znaleziono przepisów/)).toBeInTheDocument();
+      expect(screen.getByText('Importowanie przepisu…')).toBeInTheDocument();
+
+      await act(() => vi.advanceTimersByTimeAsync(121_000));
+      finished = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Sprawdź ponownie' }));
+
+      expect(await screen.findByRole('link', { name: 'Otwórz mój przepis' })).toHaveAttribute(
+        'href',
+        '/recipes/7',
+      );
+      expect(
+        fetchMock.mock.calls.filter(([url]) => String(url).includes('/recipe-imports')),
+      ).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('links to an existing copy instead of importing again', async () => {
