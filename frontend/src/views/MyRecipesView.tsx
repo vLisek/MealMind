@@ -198,9 +198,14 @@ export function MyRecipesView() {
         description="Twoja osobista książka kucharska. Dodawaj własne przepisy, skaluj porcje i zarządzaj ich widocznością."
         headingLevel={1}
         headerActions={
-          <Link to="/recipes/new" className="ui-button ui-button--primary ui-button--md">
-            Dodaj przepis
-          </Link>
+          <div className="catalog-actions">
+            <Link to="/recipes/import" className="ui-button ui-button--secondary ui-button--md">
+              Importuj z TheMealDB
+            </Link>
+            <Link to="/recipes/new" className="ui-button ui-button--primary ui-button--md">
+              Dodaj przepis
+            </Link>
+          </div>
         }
       >
         {notice && (
