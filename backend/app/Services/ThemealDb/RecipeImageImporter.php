@@ -3,6 +3,7 @@
 namespace App\Services\ThemealDb;
 
 use App\Models\Recipe;
+use App\Models\RecipeImage;
 use App\Services\Recipes\RecipeImageInspector;
 use App\Services\Recipes\RecipeImageService;
 use Illuminate\Http\UploadedFile;
@@ -51,7 +52,9 @@ class RecipeImageImporter
             return $hasImage;
         }
 
+        // What the download is based on; compared again before storing.
         $url = $recipe->source_metadata['image_url'] ?? null;
+        $confirmed = ($recipe->source_metadata['creative_commons'] ?? false) === true;
 
         if (! is_string($url) || ! $this->isAllowed($url)) {
             return $hasImage;
@@ -72,11 +75,16 @@ class RecipeImageImporter
             $this->images->replace($recipe, $file, $inspected['image'], [
                 'source_url' => $url,
                 // Only an explicit confirmation of the source counts as a licence.
-                'license' => ($recipe->source_metadata['creative_commons'] ?? false) === true
-                    ? 'Creative Commons (declared by TheMealDB)'
-                    : null,
+                'license' => $confirmed ? 'Creative Commons (declared by TheMealDB)' : null,
                 'attribution' => self::ATTRIBUTION,
-            ]);
+            ], function (Recipe $current, ?RecipeImage $existing) use ($url, $confirmed, $replace): void {
+                // A refresh or another import may have finished during the download.
+                if (($existing !== null && ! $replace)
+                    || ($current->source_metadata['image_url'] ?? null) !== $url
+                    || (($current->source_metadata['creative_commons'] ?? false) === true) !== $confirmed) {
+                    throw new RuntimeException('The downloaded picture is out of date.');
+                }
+            });
 
             return true;
         } catch (Throwable $e) {
@@ -85,7 +93,8 @@ class RecipeImageImporter
                 'exception_type' => $e::class,
             ]);
 
-            return $hasImage;
+            // Another writer may have stored a picture meanwhile.
+            return $recipe->image()->exists();
         } finally {
             if (is_file($temporary)) {
                 unlink($temporary);

@@ -18,13 +18,15 @@ const TASK_ERROR_MESSAGES: Record<string, string> = {
 export type RecipeImportState =
   | { phase: 'idle' }
   | { phase: 'running'; externalId: string }
+  | { phase: 'timed_out'; externalId: string; taskId: string }
   | { phase: 'succeeded'; externalId: string; recipeId: number; alreadyExists: boolean }
   | { phase: 'failed'; externalId: string; message: string };
 
 /**
- * Start -> poll -> result of one recipe import. A new start, a reset or
- * unmounting aborts the previous one, so a late response cannot change the
- * state. The time limit is a single absolute timer (see `useTaskPolling`).
+ * Start -> poll -> result of one recipe import. A new start or unmounting
+ * aborts the previous one, so a late response cannot change the state. The time
+ * limit is a single absolute timer (see `useTaskPolling`); when it passes, the
+ * task id is kept and `resume` watches the same task again.
  */
 export function useRecipeImport() {
   const [state, setState] = useState<RecipeImportState>({ phase: 'idle' });
@@ -32,17 +34,13 @@ export function useRecipeImport() {
 
   useEffect(() => () => cancelRef.current(), []);
 
-  const reset = useCallback(() => {
-    cancelRef.current();
-    setState({ phase: 'idle' });
-  }, []);
-
-  const start = useCallback((externalId: string) => {
+  const run = useCallback((externalId: string, resumedTaskId: string | null) => {
     cancelRef.current();
 
     const controller = new AbortController();
     const signal = controller.signal;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    let watchedTaskId = resumedTaskId;
 
     const cancel = () => {
       controller.abort();
@@ -65,10 +63,13 @@ export function useRecipeImport() {
         alreadyExists: result.already_exists,
       });
 
-    const deadline = setTimeout(
-      () => fail('Import trwa dłużej niż zwykle. Sprawdź za chwilę listę „Moje przepisy”.'),
-      POLL_TIMEOUT_MS,
-    );
+    const deadline = setTimeout(() => {
+      if (watchedTaskId === null) {
+        fail('Serwer nie odpowiedział. Sprawdź za chwilę listę „Moje przepisy”.');
+      } else {
+        finish({ phase: 'timed_out', externalId, taskId: watchedTaskId });
+      }
+    }, POLL_TIMEOUT_MS);
 
     const poll = async (taskId: string) => {
       const response = await getRecipeImportTask(taskId, { signal });
@@ -96,6 +97,11 @@ export function useRecipeImport() {
     cancelRef.current = cancel;
     setState({ phase: 'running', externalId });
 
+    if (resumedTaskId !== null) {
+      void poll(resumedTaskId);
+      return;
+    }
+
     void (async () => {
       const response = await startRecipeImport(externalId, { signal });
 
@@ -108,10 +114,17 @@ export function useRecipeImport() {
       } else if ('recipe_id' in response.data) {
         succeed(response.data);
       } else {
-        void poll(response.data.id);
+        watchedTaskId = response.data.id;
+        void poll(watchedTaskId);
       }
     })();
   }, []);
 
-  return { state, start, reset };
+  const start = useCallback((externalId: string) => run(externalId, null), [run]);
+  const resume = useCallback(
+    (externalId: string, taskId: string) => run(externalId, taskId),
+    [run],
+  );
+
+  return { state, start, resume };
 }

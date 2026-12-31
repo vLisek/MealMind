@@ -49,7 +49,7 @@ export function RecipeSourcePanel({
   canEdit,
   canImport,
 }: RecipeSourcePanelProps) {
-  const { state, start } = useRecipeImport();
+  const { state, start, resume } = useRecipeImport();
   const sourceUrl = webUrl(provenance.source_url);
   const missing = missingDataLabels(recipe);
 
@@ -108,13 +108,13 @@ export function RecipeSourcePanel({
             <Button
               type="button"
               variant="primary"
-              disabled={state.phase === 'running'}
+              disabled={state.phase === 'running' || state.phase === 'timed_out'}
               onClick={() => start(provenance.external_id)}
             >
               Dodaj do moich przepisów
             </Button>
           )}
-          <RecipeImportStatus state={state} />
+          <RecipeImportStatus state={state} onResume={resume} />
         </div>
       )}
     </Card>
