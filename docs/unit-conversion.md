@@ -60,10 +60,10 @@ Samo `oz` oznacza uncję masy, nie uncję płynu.
 | `dl` | 100 | dl, decylitr(y/ów), deciliter(s), decilitre(s) | SI |
 | `l` | 1000 | l, litr(y/ów), liter(s), litre(s) | SI |
 | `tsp` | 5 | łyżeczka, łyżeczki, łyżeczek; tsp, teaspoon(s)* | konwencja MealMind |
-| `tbsp` | 15 | łyżka, łyżki, łyżek, łyżka stołowa; tbsp, tablespoon(s)* | konwencja MealMind |
+| `tbsp` | 15 | łyżka, łyżki, łyżek, łyżka stołowa; tbsp, tbs, tbls, tblsp, tablespoon(s)* | konwencja MealMind |
 | `cup_metric` | 250 | szkl, szklanka, szklanki, szklanek; cup(s)*, metric cup | konwencja MealMind |
 | `tsp_us` | 4,928921594 | tsp, teaspoon(s)*, us tsp, us teaspoon | galon US (231 in³) / 768 |
-| `tbsp_us` | 14,786764781 | tbsp, tablespoon(s)*, us tbsp, us tablespoon | galon US / 256 |
+| `tbsp_us` | 14,786764781 | tbsp, tbs, tbls, tblsp, tablespoon(s)*, us tbsp, us tablespoon | galon US / 256 |
 | `cup_us` | 236,5882365 | cup(s)*, us cup | galon US / 16 |
 | `fl_oz_us` | 29,573529563 | fl oz*, fluid ounce(s)*, us fl oz | galon US / 128 |
 | `fl_oz_imp` | 28,4130625 | fl oz*, fluid ounce(s)*, imperial fl oz | galon imperialny (4546,09 ml) / 160 |

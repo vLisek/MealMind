@@ -22,6 +22,9 @@ Projekt łączy klasyczne funkcjonalności aplikacji internetowej z uczeniem mas
 - **Jednostki, konwersja i skalowanie (#46):** słownik jednostek z oznaczeniami PL/EN, serwis konwersji korzystający z gęstości i przeliczników produktów oraz skalowanie składników względem liczby porcji (backend, bez endpointów i UI). Szczegóły: [docs/unit-conversion.md](docs/unit-conversion.md).
 - **Zbiór przepisów demonstracyjnych (#51):** powtarzalny seeder `DemoRecipeSeeder` z 24 ręcznie opracowanymi przepisami (20 publicznych i 4 prywatne), 60 produktami (59 opartymi na USDA SR Legacy sr_legacy_2018-04 oraz 1 produktem ręcznym dla przypadków niekompletnych), udokumentowaną klasyfikacją dietetyczną i 16 lokalnymi zdjęciami WebP. Szczegóły: [docs/demo-dataset.md](docs/demo-dataset.md).
 
+- Import przepisów z TheMealDB do katalogu i prywatnych kopii (#52):
+  [docs/themealdb-import.md](docs/themealdb-import.md).
+
 ## Planowane funkcjonalności
 
 ### Książka kucharska
