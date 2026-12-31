@@ -78,16 +78,48 @@ class ThemealDbTransportTest extends TestCase
         }
     }
 
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function objectAnswers(): array
+    {
+        return [
+            'empty object' => ['{"meals":{}}'],
+            'object with a zero key' => ['{"meals":{"0":{"idMeal":"52772"}}}'],
+        ];
+    }
+
+    #[DataProvider('objectAnswers')]
+    public function test_an_object_instead_of_a_list_is_an_upstream_error(string $json): void
+    {
+        Http::fake(['*' => Http::response($json, 200, ['Content-Type' => 'application/json'])]);
+
+        foreach (['lookup' => '52772', 'searchByName' => 'pie'] as $method => $argument) {
+            try {
+                app(TheMealDbClient::class)->{$method}($argument);
+                $this->fail("Expected an upstream error from {$method}.");
+            } catch (TheMealDbException $e) {
+                $this->assertSame('upstream_error', $e->errorCode);
+            }
+        }
+    }
+
     public function test_oversized_response_without_length_is_interrupted(): void
     {
-        // 200 MB would take far longer than the time limit below to arrive whole.
-        $this->serve('header("Content-Type: application/json"); for ($i = 0; $i < 3200; $i++) { echo str_repeat("a", 65536); flush(); }');
-        config(['services.themealdb.url' => 'http://127.0.0.1:'.self::PORT, 'services.themealdb.timeout' => 30]);
+        // 11 MB, over the limit, and then the response never ends: only an
+        // interrupted transfer can report the size before the time limit.
+        $this->serve('header("Content-Type: application/json"); for ($i = 0; $i < 176; $i++) { echo str_repeat("a", 65536); flush(); } sleep(30);');
+        config(['services.themealdb.url' => 'http://127.0.0.1:'.self::PORT, 'services.themealdb.timeout' => 8]);
+        $started = microtime(true);
 
-        $this->expectException(TheMealDbException::class);
-        $this->expectExceptionMessage('unexpected response');
-
-        app(TheMealDbClient::class)->searchByName('pie');
+        try {
+            app(TheMealDbClient::class)->searchByName('pie');
+            $this->fail('Expected the size limit to stop the transfer.');
+        } catch (TheMealDbException $e) {
+            // A timeout would be `upstream_timeout`.
+            $this->assertSame('upstream_error', $e->errorCode);
+            $this->assertLessThan(6, microtime(true) - $started);
+        }
     }
 
     public function test_stalled_image_keeps_the_recipe_and_leaves_no_file(): void

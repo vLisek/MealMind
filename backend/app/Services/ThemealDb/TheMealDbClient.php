@@ -142,7 +142,8 @@ class TheMealDbClient
             return [];
         }
 
-        if (! is_array($meals) || ! array_is_list($meals)) {
+        // Checked on the object form: as arrays, `{}` and `{"0": ...}` look like lists.
+        if (! is_array(json_decode($body)->meals)) {
             throw $this->unexpected();
         }
 
