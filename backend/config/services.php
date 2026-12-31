@@ -46,6 +46,25 @@ return [
     |
     */
 
+    /*
+    |--------------------------------------------------------------------------
+    | TheMealDB (#52)
+    |--------------------------------------------------------------------------
+    |
+    | External recipe source. Only the backend and the queue worker call it.
+    | The key "1" is the public development key; a production release needs a
+    | supporter key (see docs/themealdb-import.md).
+    |
+    */
+
+    'themealdb' => [
+        'url' => rtrim((string) env('THEMEALDB_BASE_URL', 'https://www.themealdb.com/api/json/v1'), '/'),
+        'key' => (string) (env('THEMEALDB_API_KEY') ?: '1'),
+        'timeout' => 10,
+        'connect_timeout' => 3,
+        'import_images' => filter_var(env('THEMEALDB_IMPORT_IMAGES', true), FILTER_VALIDATE_BOOL),
+    ],
+
     'python' => [
         'url' => rtrim((string) env('PYTHON_SERVICE_URL', 'http://python-service:8000'), '/'),
 
