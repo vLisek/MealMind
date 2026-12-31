@@ -4,7 +4,10 @@ namespace Tests\Feature;
 
 use App\Models\Ingredient;
 use App\Models\IngredientSource;
+use App\Models\IngredientUnitConversion;
+use App\Models\Unit;
 use App\Services\ThemealDb\CategoryMapper;
+use App\Services\ThemealDb\CountableIngredients;
 use App\Services\ThemealDb\IngredientMatcher;
 use App\Services\ThemealDb\IngredientNameMap;
 use App\Services\ThemealDb\MeasureParser;
@@ -54,6 +57,8 @@ class ThemealDbNormalizationTest extends TestCase
             'unit with preparation' => ['3 tblsp chopped', '3.000000', 'tbsp'],
             'clove' => ['2 cloves minced', '2.000000', 'clove'],
             'can' => ['1 Can', '1.000000', 'can'],
+            'metric in parentheses' => ['8 oz (225g)', '225.000000', 'g'],
+            'metric in parentheses with a note' => ['1 cup (about 250 ml) sifted', '250.000000', 'ml'],
             'can with its size' => ['1 can 400g', '1.000000', 'can'],
             'parenthetical' => ['1 (14 oz) can', '1.000000', 'can'],
             'litre' => ['1 L', '1.000000', 'l'],
@@ -64,7 +69,7 @@ class ThemealDbNormalizationTest extends TestCase
     #[DataProvider('parsedMeasures')]
     public function test_clear_measures_are_parsed(string $text, string $quantity, string $unit): void
     {
-        $parsed = app(MeasureParser::class)->parse($text);
+        $parsed = app(MeasureParser::class)->parse($text, countable: true);
 
         $this->assertSame('parsed', $parsed->status->value, $text);
         $this->assertSame([$quantity, $unit], [$parsed->quantity, $parsed->unitCode]);
@@ -91,6 +96,7 @@ class ThemealDbNormalizationTest extends TestCase
             'comma' => ['1,5 kg', 'ambiguous'],
             'sum' => ['1 cup + 2 tbsp', 'ambiguous'],
             'pounds and ounces' => ['3lb 5oz', 'ambiguous'],
+            'range repeating the unit' => ['1 clove to 2 cloves', 'ambiguous'],
             'joined amounts' => ['1 cup plus 2 tbsp', 'ambiguous'],
             'zero' => ['0 g', 'invalid'],
             'division by zero' => ['1/0 cup', 'invalid'],
@@ -106,6 +112,28 @@ class ThemealDbNormalizationTest extends TestCase
         $this->assertSame($status, $parsed->status->value, (string) $text);
         $this->assertNull($parsed->quantity);
         $this->assertNull($parsed->unitCode);
+    }
+
+    public function test_a_bare_number_means_pieces_only_for_countable_ingredients(): void
+    {
+        $parser = app(MeasureParser::class);
+        $countable = app(CountableIngredients::class);
+        $bun = Ingredient::factory()->create(['name' => 'Bun', 'normalized_name' => 'bun']);
+        $this->assertFalse($countable->includes('Bun', $bun->id));
+
+        $conversion = new IngredientUnitConversion(['grams_per_unit' => '60', 'source' => 'test']);
+        $conversion->ingredient_id = $bun->id;
+        $conversion->unit_id = Unit::query()->where('code', 'piece')->value('id');
+        $conversion->save();
+
+        $this->assertTrue($countable->includes('Bun', $bun->id));
+        $this->assertTrue($countable->includes('Eggs', null));
+        $this->assertFalse($countable->includes('Salt', null));
+
+        foreach (['1', '2 large'] as $text) {
+            $this->assertNull($parser->parse($text)->quantity, $text);
+            $this->assertSame('piece', $parser->parse($text, countable: true)->unitCode, $text);
+        }
     }
 
     public function test_reviewed_map_picks_the_usda_product(): void
@@ -156,7 +184,9 @@ class ThemealDbNormalizationTest extends TestCase
         $this->assertSame(['desery', 'snack'], [CategoryMapper::categorySlug('Dessert'), CategoryMapper::mealRole('Dessert')]);
         $this->assertSame(['przekaski', 'snack'], [CategoryMapper::categorySlug('Side'), CategoryMapper::mealRole('Side')]);
         $this->assertSame(['obiady', 'main'], [CategoryMapper::categorySlug('Vegan'), CategoryMapper::mealRole('Vegan')]);
-        $this->assertNull(CategoryMapper::categorySlug('Unknown'));
+        $this->assertSame(['obiady', 'main'], [CategoryMapper::categorySlug('Insects'), CategoryMapper::mealRole('Insects')]);
+        $this->assertNull(CategoryMapper::categorySlug(null));
+        $this->assertNull(CategoryMapper::categorySlug(''));
         $this->assertNull(CategoryMapper::mealRole(null));
     }
 

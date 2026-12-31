@@ -8,6 +8,7 @@ use App\Models\Ingredient;
 use App\Models\Recipe;
 use App\Models\TaskRun;
 use App\Models\Unit;
+use App\Models\UnitAlias;
 use App\Models\User;
 use App\Services\ThemealDb\MealData;
 use App\Services\ThemealDb\RecipeImporter;
@@ -163,6 +164,33 @@ class RecipeImportApiTest extends TestCase
         $this->assertSame(['internal_error', 'The import failed unexpectedly.'], [
             TaskRun::find($transient)->error_code, TaskRun::find($transient)->error_message,
         ]);
+        $this->assertSame(0, Recipe::query()->count());
+    }
+
+    public function test_task_succeeds_with_a_reseeded_dictionary_and_the_new_spoon_name(): void
+    {
+        UnitAlias::query()->whereIn('normalized_alias', ['tbs', 'tbls', 'tblsp'])->delete();
+        $this->artisan('db:seed', ['--class' => UnitSeeder::class, '--force' => true])->assertExitCode(0);
+        Http::fake(['*' => Http::response(['meals' => [$this->meal([], [['Water', '2 tbs']])]])]);
+        $user = $this->createApiUser();
+
+        $taskId = $this->requestImport($user)->json('data.id');
+
+        $this->assertSame(TaskRun::STATUS_SUCCEEDED, TaskRun::findOrFail($taskId)->status);
+        $row = Recipe::query()->where('user_id', $user->id)->firstOrFail()->ingredients()->firstOrFail();
+        $this->assertSame(['tbsp', '30.000000'], [$row->unit->code, $row->normalized_quantity]);
+    }
+
+    public function test_another_recipe_in_the_lookup_answer_writes_nothing(): void
+    {
+        Queue::fake();
+        Http::fake(['*' => Http::response(['meals' => [$this->meal(['idMeal' => '999'])]])]);
+        $taskId = $this->requestImport($this->createApiUser())->json('data.id');
+        $job = (new ImportThemealdbRecipe($taskId))->withFakeQueueInteractions();
+
+        app()->call([$job, 'handle']);
+
+        $job->assertFailed();
         $this->assertSame(0, Recipe::query()->count());
     }
 

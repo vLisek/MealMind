@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Exceptions\TheMealDbException;
 use App\Models\Ingredient;
 use App\Models\IngredientSource;
 use App\Models\Recipe;
 use App\Models\RecipeCategory;
 use App\Models\RecipeImage;
+use App\Models\UnitAlias;
 use App\Models\User;
 use App\Services\Recipes\RecipeService;
 use App\Services\ThemealDb\MealData;
@@ -71,6 +73,55 @@ class ThemealDbImportTest extends TestCase
         ]);
         $this->assertNull($third->source_quantity_text);
         $this->assertSame(1, Ingredient::query()->count());
+    }
+
+    public function test_reseeding_an_older_unit_dictionary_enables_the_new_spoon_names(): void
+    {
+        UnitAlias::query()->whereIn('normalized_alias', ['tbs', 'tbls', 'tblsp'])->delete();
+        // The documented deployment step.
+        $this->artisan('db:seed', ['--class' => UnitSeeder::class, '--force' => true])->assertExitCode(0);
+
+        $row = $this->import($this->meal([], [['Water', '2 tbs']]))['recipe']->ingredients->first();
+
+        $this->assertSame(['tbsp', '30.000000'], [$row->unit->code, $row->normalized_quantity]);
+    }
+
+    public function test_other_category_is_a_main_dish_and_keeps_its_name(): void
+    {
+        $recipe = $this->import($this->meal(['strCategory' => 'Insects']))['recipe'];
+
+        $this->assertSame('obiady', $recipe->category->slug);
+        $this->assertSame('Insects', $recipe->source_metadata['category']);
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>}>
+     */
+    public static function damagedIngredients(): array
+    {
+        return [
+            'measure without a name' => [['strIngredient4' => '  ', 'strMeasure4' => '2 tsp']],
+            'name that is not text' => [['strIngredient4' => ['Salt'], 'strMeasure4' => '']],
+            'name that is too long' => [['strIngredient4' => str_repeat('a', 300), 'strMeasure4' => '']],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     */
+    #[DataProvider('damagedIngredients')]
+    public function test_damaged_ingredient_rejects_the_whole_record(array $overrides): void
+    {
+        $this->expectException(TheMealDbException::class);
+
+        MealData::fromArray($this->meal($overrides));
+    }
+
+    public function test_empty_slots_are_ignored(): void
+    {
+        $meal = $this->meal(['strIngredient4' => null, 'strMeasure4' => " \u{00A0} "]);
+
+        $this->assertCount(3, MealData::fromArray($meal)->ingredients);
     }
 
     public function test_import_fills_an_empty_category_dictionary(): void

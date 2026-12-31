@@ -8,6 +8,7 @@ use GuzzleHttp\Exception\NetworkTimeoutException;
 use GuzzleHttp\Exception\ResponseTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use Throwable;
 
 /**
  * The only HTTP client of the TheMealDB API (#52). Uses the free V1 endpoints.
@@ -48,7 +49,16 @@ class TheMealDbClient
     {
         $meals = $this->request('lookup.php', ['i' => $externalId]);
 
-        return $meals === [] ? null : MealData::fromArray($meals[0]);
+        if ($meals === []) {
+            return null;
+        }
+
+        // A different recipe than asked for must never reach the catalog.
+        if (count($meals) !== 1 || ! is_array($meals[0]) || ($meals[0]['idMeal'] ?? null) !== $externalId) {
+            throw $this->unexpected();
+        }
+
+        return MealData::fromArray($meals[0]);
     }
 
     /**
@@ -78,14 +88,24 @@ class TheMealDbClient
     {
         $config = config('services.themealdb');
 
+        $limit = new TransferLimit(self::MAX_RESPONSE_BYTES);
+
         try {
             $response = Http::baseUrl($config['url'].'/'.rawurlencode($config['key']))
                 ->acceptJson()
                 ->connectTimeout($config['connect_timeout'])
                 ->timeout($config['timeout'])
-                ->withOptions(['allow_redirects' => false])
+                ->withOptions(['allow_redirects' => false] + $limit->options())
                 ->get($endpoint, $query);
-        } catch (ConnectionException $e) {
+        } catch (Throwable $e) {
+            if ($limit->exceeded) {
+                throw $this->unexpected();
+            }
+
+            if (! $e instanceof ConnectionException) {
+                throw $e;
+            }
+
             $previous = $e->getPrevious();
             $timeout = $previous instanceof ConnectTimeoutException
                 || $previous instanceof NetworkTimeoutException
@@ -112,10 +132,25 @@ class TheMealDbClient
         $data = strlen($body) > self::MAX_RESPONSE_BYTES ? null : json_decode($body, true);
 
         if (! is_array($data) || ! array_key_exists('meals', $data)) {
-            throw new TheMealDbException('TheMealDB returned an unexpected response.', 'upstream_error');
+            throw $this->unexpected();
         }
 
-        // "No results" is `meals: null` (or a text such as "no data found").
-        return is_array($data['meals']) ? array_values($data['meals']) : [];
+        $meals = $data['meals'];
+
+        // "No results" is `meals: null` or this text. Anything else is an error.
+        if ($meals === null || (is_string($meals) && strcasecmp($meals, 'no data found') === 0)) {
+            return [];
+        }
+
+        if (! is_array($meals) || ! array_is_list($meals)) {
+            throw $this->unexpected();
+        }
+
+        return $meals;
+    }
+
+    private function unexpected(): TheMealDbException
+    {
+        return new TheMealDbException('TheMealDB returned an unexpected response.', 'upstream_error');
     }
 }

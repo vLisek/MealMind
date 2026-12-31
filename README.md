@@ -174,7 +174,11 @@ Wszystkie polecenia należy wykonywać w głównym katalogu repozytorium.
 
    ```bash
    docker compose run --rm --no-deps backend php artisan migrate
+   docker compose run --rm --no-deps backend php artisan db:seed --class=UnitSeeder --force
    ```
+
+   Drugie polecenie wpisuje słownik jednostek; bez niego import przepisów
+   z TheMealDB kończy się błędem.
 
 5. Zbuduj i uruchom całe środowisko.
 
@@ -239,6 +243,18 @@ docker compose down
 # Generowanie dokumentacji OpenAPI
 docker compose exec backend php artisan l5-swagger:generate
 ```
+
+### Aktualizacja po pobraniu zmian
+
+```bash
+docker compose up -d --build --wait
+docker compose exec backend php artisan migrate
+docker compose exec backend php artisan db:seed --class=UnitSeeder --force
+docker compose restart queue-worker
+```
+
+Seeder jest powtarzalny: dopisuje brakujące jednostki i ich nazwy (np. skróty
+łyżki dodane w #52) i nie zmienia istniejących wpisów.
 
 ### Automatyczne odświeżanie kodu
 

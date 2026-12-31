@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Exceptions\TheMealDbException;
+use App\Services\ThemealDb\CountableIngredients;
 use App\Services\ThemealDb\IngredientMatcher;
 use App\Services\ThemealDb\MealBatch;
 use App\Services\ThemealDb\MealData;
@@ -65,6 +66,7 @@ class ImportThemealdbRecipes extends Command
         RecipeImageImporter $images,
         IngredientMatcher $matcher,
         MeasureParser $measures,
+        CountableIngredients $countable,
     ): int {
         $ids = array_values(array_unique((array) $this->option('id')));
         $letters = array_map(strtolower(...), (array) $this->option('letter'));
@@ -125,7 +127,7 @@ class ImportThemealdbRecipes extends Command
 
                 foreach (array_slice($batch->meals, 0, $remaining) as $meal) {
                     $remaining--;
-                    $this->process($meal, $importer, $images, $matcher, $measures, $dryRun);
+                    $this->process($meal, $importer, $images, $matcher, $measures, $countable, $dryRun);
                 }
             }
 
@@ -184,14 +186,17 @@ class ImportThemealdbRecipes extends Command
         RecipeImageImporter $images,
         IngredientMatcher $matcher,
         MeasureParser $measures,
+        CountableIngredients $countable,
         bool $dryRun,
     ): void {
         $refresh = (bool) $this->option('refresh');
 
         foreach ($meal->ingredients as $row) {
             $this->totals['ingredients']++;
-            $this->totals['matched'] += $matcher->match($row['name']) === null ? 0 : 1;
-            $this->totals['quantities'] += $measures->parse($row['measure'])->status === MeasureStatus::Parsed ? 1 : 0;
+            $ingredientId = $matcher->match($row['name']);
+            $measure = $measures->parse($row['measure'], $countable->includes($row['name'], $ingredientId));
+            $this->totals['matched'] += $ingredientId === null ? 0 : 1;
+            $this->totals['quantities'] += $measure->status === MeasureStatus::Parsed ? 1 : 0;
         }
 
         if ($dryRun) {

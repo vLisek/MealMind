@@ -45,7 +45,10 @@ class MeasureParser
         private readonly UnitResolver $resolver,
     ) {}
 
-    public function parse(?string $measure): ParsedMeasure
+    /**
+     * @param  bool  $countable  whether a number without a unit means pieces
+     */
+    public function parse(?string $measure, bool $countable = false): ParsedMeasure
     {
         $text = $this->prepare($measure ?? '');
 
@@ -59,7 +62,8 @@ class MeasureParser
         // "2-1/2" is two and a half, not a range.
         $text = preg_replace('~\A(\d+)-(\d+/\d+)~', '$1 $2', $text);
 
-        if (preg_match('~\d\s*(?:-|–|to|or)\s*\d|\d\s*x\s*\d|\+|\d,\d~u', $text) === 1) {
+        // A range may repeat the unit: "1 clove to 2 cloves".
+        if (preg_match('~\d.*?(?:\s(?:to|or)\s+|[-–]\s*)\d|\d\s*x\s*\d|\+|\d,\d~u', $text) === 1) {
             return ParsedMeasure::without(MeasureStatus::Ambiguous);
         }
 
@@ -77,7 +81,7 @@ class MeasureParser
         $words = preg_split('~[\s,;]+~', ltrim($match['rest'], ' -'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
         if ($words === []) {
-            return ParsedMeasure::parsed($quantity, 'piece');
+            return $this->pieces($quantity, $countable);
         }
 
         $unit = $this->unitAtStart($words);
@@ -99,7 +103,14 @@ class MeasureParser
             }
         }
 
-        return ParsedMeasure::parsed($quantity, 'piece');
+        return $this->pieces($quantity, $countable);
+    }
+
+    private function pieces(string $quantity, bool $countable): ParsedMeasure
+    {
+        return $countable
+            ? ParsedMeasure::parsed($quantity, 'piece')
+            : ParsedMeasure::without(MeasureStatus::Descriptive);
     }
 
     private function prepare(string $measure): string
@@ -111,10 +122,18 @@ class MeasureParser
 
         $measure = str_replace('⁄', '/', $measure);
         $measure = \Normalizer::normalize($measure, \Normalizer::FORM_KC) ?: '';
-        $measure = preg_replace('~\([^)]*\)~', ' ', $measure);
-        $measure = preg_replace('~[\s\p{Z}]+~u', ' ', $measure);
+        $measure = mb_strtolower(trim(preg_replace('~[\s\p{Z}]+~u', ' ', $measure)));
 
-        return mb_strtolower(trim($measure));
+        // "8 oz (225g)": the stated metric amount, before notes are dropped.
+        $amount = '(?:\d+ \d+/\d+|\d+/\d+|\d+(?:\.\d+)?)\s?';
+        $measure = preg_replace(
+            '~\A'.$amount.self::IMPERIAL.'\.?\s?\(\s*(?:about |approx\.? )?('.$amount.self::METRIC.')\s*\)~',
+            '$1',
+            $measure,
+        );
+        $measure = preg_replace('~\([^)]*\)~', ' ', $measure);
+
+        return trim(preg_replace('~ +~', ' ', $measure));
     }
 
     private function preferMetric(string $text): string

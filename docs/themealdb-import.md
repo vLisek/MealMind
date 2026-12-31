@@ -12,6 +12,13 @@ użytkowników. Frontend rozmawia wyłącznie z API MealMind.
 | `THEMEALDB_API_KEY` | `1` | Klucz; `1` to darmowy klucz deweloperski |
 | `THEMEALDB_IMPORT_IMAGES` | `true` | `false` wyłącza pobieranie zdjęć |
 
+Import wymaga słownika jednostek. Po migracjach (pierwsze uruchomienie i
+aktualizacja) wykonaj:
+
+```bash
+docker compose exec backend php artisan db:seed --class=UnitSeeder --force
+```
+
 Zmienne są przekazywane do `backend` i `queue-worker` w `docker-compose.yaml`.
 Po ich zmianie: `docker compose up -d`.
 
@@ -105,11 +112,12 @@ Klasa `MeasureParser`. Niejasny zapis daje brak ilości i jednostki; tekst
 | :--- | :--- |
 | `1 tsp`, `2 tbs`, `1 cup` | łyżeczka 5 ml, łyżka 15 ml, szklanka 250 ml (konwencja tego źródła) |
 | `100g`, `1 L`, `2 cloves minced` | liczba + jednostka ze słownika (#46) |
-| `2`, `1 finely chopped` | sztuki |
+| `2`, `2 large`, `1 finely chopped` | sztuki, tylko dla policzalnych składników (krótka lista w `CountableIngredients`, np. `eggs`, albo produkt z przelicznikiem `piece`); inaczej brak |
+| `8 oz (225g)` | 225 g |
 | `1/2`, `1 ½`, `2-1/2` | ułamki i liczby mieszane |
 | `75g/3oz` | 75 g (wariant metryczny) |
 | `Pinch`, `To taste`, `Juice of 1`, `1 knob` | brak |
-| `2-3 tbsp`, `2 x 400g`, `1,5 kg` | brak (kilka możliwych odczytów) |
+| `2-3 tbsp`, `1 clove to 2 cloves`, `2 x 400g`, `1,5 kg`, `3lb 5oz` | brak (kilka możliwych odczytów) |
 | `0 g`, `1/0` | brak |
 
 Brak danych nie jest zerem: porcje i czas przygotowania pozostają `NULL`, bo
@@ -125,7 +133,8 @@ traktują nierozpoznane pozycje jako niekompletne.
 | Starter, Side | `przekaski` | snack |
 | Beef, Chicken, Goat, Lamb, Pasta, Pork, Seafood, Vegan, Vegetarian, Miscellaneous | `obiady` | main |
 
-Kategoria spoza tabeli daje `category_id = NULL`.
+Każda inna niepusta kategoria też daje `obiady` i rolę main; nazwa ze źródła
+zostaje w `source_metadata`. Brak kategorii daje `category_id = NULL`.
 
 ## Import przez użytkownika
 

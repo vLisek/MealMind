@@ -109,9 +109,11 @@ class RecipeImageImporter
     {
         $limit = (int) config('recipes.image.max_size_bytes', 5_242_880);
 
+        $transfer = new TransferLimit($limit);
+
         $response = Http::connectTimeout((int) config('services.themealdb.connect_timeout'))
             ->timeout((int) config('services.themealdb.timeout'))
-            ->withOptions(['allow_redirects' => false, 'stream' => true])
+            ->withOptions(['allow_redirects' => false] + $transfer->options())
             ->get($url);
 
         if ($response->status() !== 200) {

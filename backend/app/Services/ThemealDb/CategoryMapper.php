@@ -4,8 +4,8 @@ namespace App\Services\ThemealDb;
 
 /**
  * TheMealDB categories mapped to the MealMind dictionary, and separately to the
- * role a recipe could play in the future meal planner (#52). Unknown categories
- * map to nothing; extend the table when the source adds one.
+ * role a recipe could play in the future meal planner (#52). Any other category,
+ * also a new one of the source, is a main dish; no category maps to nothing.
  */
 final class CategoryMapper
 {
@@ -39,11 +39,23 @@ final class CategoryMapper
 
     public static function categorySlug(?string $category): ?string
     {
-        return self::CATEGORIES[mb_strtolower((string) $category)][0] ?? null;
+        return self::map($category)[0] ?? null;
     }
 
     public static function mealRole(?string $category): ?string
     {
-        return self::CATEGORIES[mb_strtolower((string) $category)][1] ?? null;
+        return self::map($category)[1] ?? null;
+    }
+
+    /**
+     * @return array{0: string, 1: string}|null
+     */
+    private static function map(?string $category): ?array
+    {
+        if ($category === null || $category === '') {
+            return null;
+        }
+
+        return self::CATEGORIES[mb_strtolower($category)] ?? ['obiady', self::MEAL_MAIN];
     }
 }

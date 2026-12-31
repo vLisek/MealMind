@@ -73,19 +73,23 @@ final readonly class MealData
 
         for ($slot = 1; $slot <= self::MAX_INGREDIENT_SLOTS; $slot++) {
             $rawName = $meal["strIngredient{$slot}"] ?? null;
+            $rawMeasure = $meal["strMeasure{$slot}"] ?? null;
             $name = self::text($rawName, self::MAX_NAME_LENGTH);
 
-            // Dropping an ingredient would change the recipe: reject the record.
-            if ($name === null && is_string($rawName) && mb_strlen(trim($rawName)) > self::MAX_NAME_LENGTH) {
-                throw TheMealDbException::invalidData("Recipe {$id} has an ingredient name that is too long.");
+            if ($name === null) {
+                // Unused slots are empty. Skipping anything else would change
+                // the recipe without a trace, so the record is rejected.
+                if (self::isBlank($rawName) && self::isBlank($rawMeasure)) {
+                    continue;
+                }
+
+                throw TheMealDbException::invalidData("Recipe {$id} has an unreadable ingredient.");
             }
 
-            if ($name !== null) {
-                $ingredients[] = [
-                    'name' => $name,
-                    'measure' => self::text($meal["strMeasure{$slot}"] ?? null, self::MAX_MEASURE_LENGTH),
-                ];
-            }
+            $ingredients[] = [
+                'name' => $name,
+                'measure' => self::text($rawMeasure, self::MAX_MEASURE_LENGTH),
+            ];
         }
 
         if ($ingredients === []) {
@@ -126,6 +130,12 @@ final readonly class MealData
         $value = trim($value, ' ');
 
         return $value === '' || mb_strlen($value) > $maxLength ? null : $value;
+    }
+
+    private static function isBlank(mixed $value): bool
+    {
+        return $value === null
+            || (is_string($value) && preg_match('/\A[\x00-\x1F\x7F\s\p{Z}]*\z/u', $value) === 1);
     }
 
     private static function url(mixed $value): ?string

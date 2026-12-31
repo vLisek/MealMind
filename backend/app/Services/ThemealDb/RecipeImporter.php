@@ -34,6 +34,7 @@ class RecipeImporter
     public function __construct(
         private readonly IngredientMatcher $matcher,
         private readonly MeasureParser $measures,
+        private readonly CountableIngredients $countable,
         private readonly RecipeIngredientNormalizer $normalizer,
         private readonly RecipeTagResolver $tags,
     ) {}
@@ -130,11 +131,12 @@ class RecipeImporter
         $unitIds = Unit::query()->where('is_active', true)->pluck('id', 'code');
 
         foreach ($rows as $index => $row) {
-            $measure = $this->measures->parse($row['measure']);
+            $ingredientId = $this->matcher->match($row['name']);
+            $measure = $this->measures->parse($row['measure'], $this->countable->includes($row['name'], $ingredientId));
             $unitId = $measure->unitCode === null ? null : $unitIds->get($measure->unitCode);
 
             $ingredient = new RecipeIngredient([
-                'ingredient_id' => $this->matcher->match($row['name']),
+                'ingredient_id' => $ingredientId,
                 'unit_id' => $unitId,
                 'quantity' => $unitId === null ? null : $measure->quantity,
                 'source_ingredient_name' => $row['name'],
