@@ -18,14 +18,20 @@ use Throwable;
  * Concurrency and failure-safety rules:
  * - Every write/delete locks the parent `recipes` row first, serializing
  *   concurrent replace/delete/recipe-delete operations.
+ * - Imported pictures (#52) carry their origin in source_url, license and
+ *   attribution; a user upload clears those fields.
  * - On replace, the new file is written under a fresh UUID path before touching
  *   the DB; if DB persistence fails, the new file is removed and the previous
  *   image stays intact. The old file is deleted only after DB commit succeeds.
  */
 final class RecipeImageService
 {
-    public function replace(Recipe $recipe, UploadedFile $file, ValidatedRecipeImage $meta): RecipeImage
+    /**
+     * @param  array{source_url?: ?string, license?: ?string, attribution?: ?string}  $provenance
+     */
+    public function replace(Recipe $recipe, UploadedFile $file, ValidatedRecipeImage $meta, array $provenance = []): RecipeImage
     {
+        $provenance += ['source_url' => null, 'license' => null, 'attribution' => null];
         $diskName = (string) config('recipes.image.disk', 'recipe_images');
         $disk = Storage::disk($diskName);
         $newPath = 'recipes/'.Str::uuid()->toString().'.'.$meta->extension;
@@ -48,7 +54,7 @@ final class RecipeImageService
 
         try {
             /** @var array{image: RecipeImage, previous: array{disk: string, path: string}|null} $result */
-            $result = DB::transaction(function () use ($recipe, $diskName, $newPath, $meta): array {
+            $result = DB::transaction(function () use ($recipe, $diskName, $newPath, $meta, $provenance): array {
                 $lockedRecipe = Recipe::query()->lockForUpdate()->findOrFail($recipe->id);
                 $existing = RecipeImage::query()
                     ->where('recipe_id', $lockedRecipe->id)
@@ -70,9 +76,7 @@ final class RecipeImageService
                         'size_bytes' => $meta->sizeBytes,
                         'width' => $meta->width,
                         'height' => $meta->height,
-                        'source_url' => null,
-                        'license' => null,
-                        'attribution' => null,
+                        ...$provenance,
                     ]);
                     $existing->save();
                     $saved = $existing->refresh();
@@ -84,6 +88,7 @@ final class RecipeImageService
                         'size_bytes' => $meta->sizeBytes,
                         'width' => $meta->width,
                         'height' => $meta->height,
+                        ...$provenance,
                     ]);
                     $created->recipe_id = $lockedRecipe->id;
                     $created->save();
@@ -107,6 +112,47 @@ final class RecipeImageService
         }
 
         return $result['image'];
+    }
+
+    /**
+     * Gives a recipe its own file copy of another recipe's picture (#52). Call
+     * inside the transaction that creates the target and delete the returned
+     * file if that transaction fails. Null when the source file cannot be read.
+     */
+    public function duplicate(RecipeImage $source, Recipe $target): ?RecipeImage
+    {
+        $diskName = (string) config('recipes.image.disk', 'recipe_images');
+        $newPath = 'recipes/'.Str::uuid()->toString().'.'.pathinfo($source->path, PATHINFO_EXTENSION);
+
+        try {
+            $contents = Storage::disk($source->disk)->get($source->path);
+
+            if ($contents === null || Storage::disk($diskName)->put($newPath, $contents) === false) {
+                return null;
+            }
+        } catch (Throwable $e) {
+            $this->deleteFileQuietly($diskName, $newPath);
+            Log::warning('Failed to copy a recipe image.', ['exception_type' => $e::class]);
+
+            return null;
+        }
+
+        $copy = new RecipeImage([
+            ...$source->only(['mime_type', 'size_bytes', 'width', 'height', 'source_url', 'license', 'attribution']),
+            'disk' => $diskName,
+            'path' => $newPath,
+        ]);
+        $copy->recipe_id = $target->id;
+
+        try {
+            $copy->save();
+        } catch (Throwable $e) {
+            $this->deleteFileQuietly($diskName, $newPath);
+
+            throw $e;
+        }
+
+        return $copy;
     }
 
     /**
